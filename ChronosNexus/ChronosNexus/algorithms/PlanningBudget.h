@@ -18,6 +18,18 @@ struct BudgetLimits {
 class PlanningBudget {
 public:
     struct Interrupted {};
+    class PhaseLimit {
+    public:
+        PhaseLimit(PlanningBudget& clock, double at) : clock(clock), previous(clock.phaseDeadline) {
+            clock.phaseDeadline = at;
+        }
+        ~PhaseLimit() { clock.phaseDeadline = previous; }
+        PhaseLimit(const PhaseLimit&) = delete;
+        PhaseLimit& operator=(const PhaseLimit&) = delete;
+    private:
+        PlanningBudget& clock;
+        double previous;
+    };
     using Clock = std::chrono::steady_clock;
 
     explicit PlanningBudget(BudgetLimits limits);
@@ -37,6 +49,7 @@ public:
     double elapsed() const;
     double remaining() const;
     double reserve() const { return reserved; }
+    std::size_t memoryLimitMiB() const { return limits.memoryMiB; }
     std::size_t peakBytes() const;
     bool memoryAvailable() const;
     const char* reason() const { return exhaustedReason; }
@@ -51,6 +64,7 @@ private:
     Clock::time_point started = Clock::now();
     Clock::time_point lastMemorySample{};
     double reserved = 0;
+    double phaseDeadline = 0;
     const char* stageName = "input";
     const char* exhaustedReason = "";
     const char* exhaustedStage = "";

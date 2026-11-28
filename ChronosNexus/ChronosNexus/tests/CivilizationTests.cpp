@@ -8,6 +8,40 @@
 namespace regression {
 void testCivilization() {
     {
+        const CivilizationObjective base({}, {}, {}, {}, 30, 0,
+            CivilizationObjective::parseWeights("balanced"));
+        const auto historical = base.withWelfarePriority();
+        const auto protectedPolicy = base.withProtectedWelfare();
+        CivilizationMetrics secure{}, shortage{}, severe{};
+        secure.populationCoverage = .987745;
+        shortage.populationCoverage = .988361;
+        shortage.criticalEndingShortage = 9.26;
+        severe = shortage;
+        severe.criticalUnserved = 1;
+        require(historical.better(shortage, secure) && protectedPolicy.better(secure, shortage) &&
+            protectedPolicy.better(shortage, severe) && protectedPolicy.better(secure, severe) &&
+            !protectedPolicy.better(secure, secure),
+            "Protected welfare must preserve critical stock before breaking ties on coverage.");
+    }
+    {
+        PlanningBudget clock({5});
+        double deadline = 0;
+        while (deadline == 0)
+            deadline = clock.elapsed();
+        bool phaseStopped = false;
+        {
+            PlanningBudget::PhaseLimit limit(clock, deadline);
+            try {
+                PlanningBudget::checkpoint();
+            } catch (const PlanningBudget::Interrupted&) {
+                phaseStopped = true;
+            }
+        }
+        PlanningBudget::checkpoint();
+        require(phaseStopped && !*clock.reason(),
+            "A construction deadline must leave the remaining search budget usable.");
+    }
+    {
         auto urgent = makeFlightFixture().first;
         auto ordinary = urgent;
         ++ordinary.id;

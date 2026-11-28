@@ -18,6 +18,16 @@ void testInventoryAndCache() {
     require(chainRun.completed == 2 && chainRun.inventoryFailures == 0 &&
         chainPlan.recoveredMissionIds == std::vector<int>{second.id},
         "The second pass must recover the chain using the first delivery as inventory.");
+    SchedulingRouteCache chainCache;
+    InitialSchedulingProfile chainProfile;
+    auto stagedCarrier = ship;
+    stagedCarrier.id = ship.id + 1;
+    stagedCarrier.currentLocation = second.origin;
+    const auto prunedChain = MissionScheduler::schedule({first, second}, {ship, stagedCarrier}, graph,
+        {}, false, {}, &chainPlanning, false, {}, &chainProfile, false, &chainCache);
+    require(chainProfile.stockPrunes > 0 && prunedChain.missionsScheduled == 2 &&
+        prunedChain.recoveredMissionIds == std::vector<int>{second.id},
+        "The stock bound must be rechecked after an enabling arrival is reserved.");
 
     auto competing = first;
     competing.id = 9;
@@ -40,6 +50,26 @@ void testInventoryAndCache() {
     require(delayed.scheduled.size() == 1 && delayed.scheduled[0].departureTime == 2 &&
         SimulationEngine::run(graph, productionBalances, {first}, {ship}, delayed, {}).completed == 1,
         "Net production must enable a departure exactly at the latest feasible time.");
+
+    SchedulingRouteCache shared;
+    const auto warm = MissionScheduler::schedule({first}, {ship}, graph,
+        {}, false, {}, &productionPlanning, false, {}, nullptr, false, &shared);
+    const auto reused = MissionScheduler::schedule({first}, {ship}, graph,
+        {}, false, {}, &productionPlanning, false, {}, nullptr, false, &shared);
+    require(warm.missionsScheduled == 1 && reused.routeCacheHits > 0 &&
+        reused.scheduled.at(0).routeIds == warm.scheduled.at(0).routeIds &&
+        reused.scheduled.at(0).departureTime == warm.scheduled.at(0).departureTime,
+        "Cross-candidate cache reuse must preserve the selected route and departure.");
+    const auto unavailableStock = MissionScheduler::schedule({first}, {ship}, graph,
+        {}, false, {}, &chainPlanning, false, {}, nullptr, false, &shared);
+    require(unavailableStock.scheduled.at(0).departureTime != reused.scheduled.at(0).departureTime,
+        "Route reuse must recompute the departure against the current inventory.");
+    auto differentGraph = graph;
+    differentGraph.blockRoute(warm.scheduled.at(0).routeIds.at(0));
+    const auto invalidated = MissionScheduler::schedule({first}, {ship}, differentGraph,
+        {}, false, {}, &productionPlanning, false, {}, nullptr, false, &shared);
+    require(invalidated.routeCacheInvalidations == 1 && invalidated.missionsScheduled == 0,
+        "Cross-candidate cache must discard paths when the graph changes.");
 
     InventoryReservations book(chainBalances);
     require(book.reserve(1, 2, ResourceType::Food, 2, 3, 6, true) &&

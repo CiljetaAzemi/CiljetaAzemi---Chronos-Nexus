@@ -140,7 +140,8 @@ double value(const Mission& mission, const Spacecraft& ship, const RouteMetrics&
 
 SchedulingResult PlanImprover::improve(SchedulingResult plan, const std::vector<Mission>& missions,
     const std::vector<Spacecraft>& ships, const GalaxyGraph& graph,
-    const std::vector<ResourceDemand>& inventory, const RouteWeights& weights, double horizon, bool benefitAware) {
+    const std::vector<ResourceDemand>& inventory, const RouteWeights& weights, double horizon,
+    bool benefitAware, bool pruneStock) {
     const auto legValue = benefitAware ? MissionScheduler::bookingValue : value;
     for (double weight : {weights.distance, weights.fuel, weights.time, weights.risk, weights.reliability})
         if (!std::isfinite(weight) || weight < 0)
@@ -277,6 +278,11 @@ SchedulingResult PlanImprover::improve(SchedulingResult plan, const std::vector<
             PlanningBudget::checkpoint();
             auto& state = affected.at(leg.track);
             const auto& mission = jobs.at(leg.mission);
+            double earliest;
+            if (pruneStock && (!MissionScheduler::feasible(mission, state, state.availableAt, {}, earliest) ||
+                !candidate.canPossiblyShip(mission.origin, mission.destination, mission.cargoType,
+                    mission.cargoAmount, mission.deadline)))
+                return false;
             auto routes = constrainedRoutes(graph, mission, state, weights, plan);
             bool fitted = false;
             for (auto& route : routes) {

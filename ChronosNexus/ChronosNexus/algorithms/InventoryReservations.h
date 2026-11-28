@@ -44,6 +44,16 @@ public:
         return times;
     }
 
+    // Necessary conditions only. A later retry sees any newly booked arrivals.
+    bool canPossiblyShip(int origin, int destination, ResourceType type, double amount, double deadline) const {
+        const auto* source = find(origin, type);
+        const auto* sink = find(destination, type);
+        if (!source || !sink || amount > source->capacity || amount > sink->capacity)
+            return false;
+        return !source->changes.empty() || amount <= advance(*source, source->initial,
+            source->rate, source->rate > 0 ? deadline : 0);
+    }
+
     bool reserve(int origin, int destination, ResourceType type,
         double departure, double arrival, double amount, bool commit) {
         auto* source = find(origin, type);

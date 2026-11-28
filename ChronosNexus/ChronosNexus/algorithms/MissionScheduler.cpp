@@ -57,7 +57,7 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
     const RouteWeights& weights, bool earliestArrival,
     const std::function<void(size_t)>& progress, const InventoryPlanningInput* inventory, bool benefitAware,
     const std::function<void(const SchedulingResult&)>& publishPrefix, InitialSchedulingProfile* profile,
-    bool preserveOrder) {
+    bool preserveOrder, SchedulingRouteCache* sharedRoutes) {
     using Clock = PlanningBudget::Clock;
     const auto started = Clock::now();
     RouteSearchWorkspace workspace;
@@ -68,10 +68,10 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
     // These independent limits bound both map overhead and allocated path storage.
     constexpr size_t maxCachedRoutes = 12288;
     constexpr size_t maxPathBytes = 2 * 1024 * 1024;
-    using RouteKey = std::tuple<int, int, double, double, double, double, double, double>;
-    std::map<RouteKey, PathResult> routes;
-    size_t pathBytes = 0;
-    auto cacheRevision = galaxy.revision();
+    SchedulingRouteCache localRoutes;
+    auto& cache = sharedRoutes ? *sharedRoutes : localRoutes;
+    auto& routes = cache.paths;
+    auto& pathBytes = cache.pathBytes;
     auto findRoute = [&](const Mission& mission, const RouteWeights& w) {
         auto search = [&] {
             const auto began = profile ? Clock::now() : Clock::time_point{};
@@ -107,13 +107,14 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
             !std::isfinite(w.fuel) || !std::isfinite(w.time) ||
             !std::isfinite(w.risk) || !std::isfinite(w.reliability))
             return search();
-        if (cacheRevision != galaxy.revision()) {
+        if (cache.graph != &galaxy || cache.revision != galaxy.revision()) {
+            result.routeCacheInvalidations += cache.graph != nullptr;
             routes.clear();
             pathBytes = 0;
-            cacheRevision = galaxy.revision();
-            ++result.routeCacheInvalidations;
+            cache.graph = &galaxy;
+            cache.revision = galaxy.revision();
         }
-        const RouteKey key{mission.origin, mission.destination, mission.cargoAmount,
+        const SchedulingRouteCache::Key key{mission.origin, mission.destination, mission.cargoAmount,
             w.distance, w.fuel, w.time, w.risk, w.reliability};
         if (const auto hit = routes.find(key); hit != routes.end()) {
             ++result.routeCacheHits;
@@ -165,6 +166,12 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
         const auto origin = atLocation.find(mission.origin);
         if (origin == atLocation.end() || origin->second.empty())
             return false;
+        if (sharedRoutes && reservations && !reservations->canPossiblyShip(mission.origin,
+            mission.destination, mission.cargoType, mission.cargoAmount, mission.deadline)) {
+            if (profile)
+                ++profile->stockPrunes;
+            return false;
+        }
         double availableFuel = 0;
         if (profile && profile->pruneRoutes) {
             bool eligible = false;
@@ -352,14 +359,14 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
         if (progress)
             progress(processed);
     } catch (const PlanningBudget::Interrupted&) {
-        if (!publishPrefix)
-            throw;
         result.interrupted = true;
     }
     if (profile) {
-        profile->workspaceBytes = workspace.bytes();
-        profile->totalSeconds = std::chrono::duration<double>(Clock::now() - started).count();
+        profile->workspaceBytes = std::max(profile->workspaceBytes, workspace.bytes());
+        profile->totalSeconds += std::chrono::duration<double>(Clock::now() - started).count();
     }
+    if (result.interrupted && !publishPrefix)
+        throw PlanningBudget::Interrupted{};
     result.missionsScheduled = static_cast<int>(result.scheduled.size());
     return result;
 }

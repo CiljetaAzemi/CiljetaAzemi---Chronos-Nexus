@@ -51,6 +51,7 @@ public:
     bool prioritizesSecurity() const { return securityPriority; }
     CivilizationObjective withSecurityPriority() const;
     CivilizationObjective withWelfarePriority() const;
+    CivilizationObjective withProtectedWelfare() const;
     CivilizationObjective withBalancedPriority(int basisPoints = 100) const;
     std::array<double, 5> balancedKey(const CivilizationMetrics& metrics) const;
     bool better(const CivilizationMetrics& candidate, const CivilizationMetrics& incumbent) const;
@@ -67,6 +68,7 @@ private:
     std::shared_ptr<const ExpandedModel> model;
     bool securityPriority = false;
     bool welfarePriority = false;
+    bool protectCriticalStock = false;
     std::unordered_set<int> urgentIds;
     int bandBasisPoints = 0;
     CivilizationMetrics evaluateExpanded(const SimulationResult& actual,

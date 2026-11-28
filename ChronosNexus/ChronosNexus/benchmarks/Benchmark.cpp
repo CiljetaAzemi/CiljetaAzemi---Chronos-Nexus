@@ -77,6 +77,7 @@ int runBenchmark(int argc, char* argv[]) {
     bool expandedObjective = false;
     bool securityPriority = false;
     bool welfarePriority = false;
+    bool protectedWelfare = false;
     int balancedBasisPoints = 0;
     BudgetLimits limits;
     LongSearchOptions search;
@@ -88,10 +89,13 @@ int runBenchmark(int argc, char* argv[]) {
             trace = true;
         else if (option == "--long-search" || option == "--long-search-fixed" ||
                  option == "--neighborhood-search" || option == "--neighborhood-greedy" ||
-                 option == "--exact-hybrid" || option == "--expanding-hybrid") {
+                 option == "--exact-hybrid" || option == "--expanding-hybrid" || option == "--coordinated-search") {
             longSearch = true;
             search.exactHybrid = option == "--exact-hybrid";
-            search.expandingHybrid = option == "--expanding-hybrid";
+            search.coordinatedSearch = option == "--coordinated-search";
+            search.expandingHybrid = option == "--expanding-hybrid" || search.coordinatedSearch;
+            if (search.coordinatedSearch)
+                search.progressive = true;
             search.neighborhoods = option.starts_with("--neighborhood-") || search.expandingHybrid;
             search.acceptWorse = option != "--neighborhood-greedy";
             search.adaptive = option != "--long-search-fixed";
@@ -133,6 +137,8 @@ int runBenchmark(int argc, char* argv[]) {
             profileInitial = 1;
         else if (option == "--pruned-initial")
             profileInitial = 2;
+        else if (option == "--progressive-initial")
+            search.progressive = true;
         else if (option == "--trace-candidates")
             traceCandidates = true;
         else if (option == "--experimental-allocator")
@@ -152,8 +158,10 @@ int runBenchmark(int argc, char* argv[]) {
                 throw std::invalid_argument("Balanced-priority width must be 1-10000 basis points.");
             expandedObjective = true;
         }
-        else if (option == "--expanded-objective" || option == "--security-priority" || option == "--welfare-priority") {
-            welfarePriority = welfarePriority || option == "--welfare-priority";
+        else if (option == "--expanded-objective" || option == "--security-priority" ||
+                 option == "--welfare-priority" || option == "--protected-welfare") {
+            protectedWelfare = protectedWelfare || option == "--protected-welfare";
+            welfarePriority = welfarePriority || option == "--welfare-priority" || protectedWelfare;
             securityPriority = securityPriority || option == "--security-priority";
             expandedObjective = true;
             reportCivilization = true;
@@ -181,6 +189,8 @@ int runBenchmark(int argc, char* argv[]) {
         throw std::invalid_argument("Computational budgets require phase3.");
     if (longSearch && (!civilization || limits.seconds <= 0 || (search.resume && search.checkpoint.empty())))
         throw std::invalid_argument("Long search requires phase3, a time budget, and a checkpoint for resume.");
+    if (search.progressive && (!longSearch || search.exactHybrid))
+        throw std::invalid_argument("Progressive construction requires a non-exact long-search mode.");
     if (longSearch && !search.checkpoint.empty() && !search.progress.empty() &&
         std::filesystem::absolute(search.checkpoint).lexically_normal() ==
         std::filesystem::absolute(search.progress).lexically_normal())
@@ -202,8 +212,12 @@ int runBenchmark(int argc, char* argv[]) {
             identity << ",exact-hybrid-v1";
         if (search.expandingHybrid)
             identity << ",expanding-master-v3";
+        if (search.progressive)
+            identity << ",progressive-v1," << limits.memoryMiB;
+        if (search.coordinatedSearch)
+            identity << ",coordinated-v2";
         if (welfarePriority)
-            identity << ",welfare-v1";
+            identity << (protectedWelfare ? ",protected-welfare-v1" : ",welfare-v1");
         search.identity = identity.str();
     }
 
@@ -256,7 +270,8 @@ int runBenchmark(int argc, char* argv[]) {
     const auto expanded = reportCivilization
         ? legacy.expanded(profile.find(',') == std::string::npos ? profile : "balanced",
             data.inventory, data.projects, data.populationByLocation(), 30) : legacy;
-    const auto objective = welfarePriority ? expanded.withWelfarePriority() :
+    const auto objective = protectedWelfare ? expanded.withProtectedWelfare() :
+        welfarePriority ? expanded.withWelfarePriority() :
         balancedBasisPoints ? expanded.withBalancedPriority(balancedBasisPoints) :
         securityPriority ? expanded.withSecurityPriority() : expandedObjective ? expanded : legacy;
     std::cout << "Population " << data.population << ", colonies " << data.colonies.size()
@@ -290,7 +305,7 @@ int runBenchmark(int argc, char* argv[]) {
                       << ',' << p.routeSeconds << ',' << p.inventorySeconds << ',' << p.totalSeconds
                       << ',' << p.carrierPrunes << ',' << p.fuelPrunes << ',' << p.foundQueries
                       << ',' << p.missingQueries << ',' << p.foundNodes << ',' << p.missingNodes
-                      << ',' << p.foundDistance << '\n';
+                      << ',' << p.foundDistance << ',' << p.stockPrunes << '\n';
         }
         std::cout << std::setprecision(12);
         for (const auto& row : result.trace)

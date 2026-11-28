@@ -181,11 +181,25 @@ Use PowerShell 7 from the repository root after building Release x64. The Small 
 
 Resume adds the requested time. Use the original executable and objective configuration. The runner checks a SHA-256 fingerprint of the executable and validates the case configuration. It writes `configuration.json`, `incumbent.json`, timestamped run logs, `progress.csv`, `milestones.csv`, `curve-data.csv`, `convergence.svg` and `final-results.json`. Pass `-Seconds 60` instead of hours for a short rehearsal. The planned stopping time includes a small finalization reserve. If dynamic simulation has no completed report, the runner attempts a separate, explicitly logged checkpoint replay with a 120 s allowance. Its result and original search duration remain separately identifiable. Milestones use actual observed progress rows at or before each target; they describe the nominal incumbent rather than a retroactively simulated plan.
 
-The bounded pool and cursor remain the validated expanding-master implementation. A full pool stops admitting new columns. Whole-plan generator proposals can still compete. Recovery preserves the incumbent, pool, pairing cursor and RNG state, while the neighborhood walk restarts from the incumbent. These limitations affect experimental search quality. A plateau is reported as such rather than treated as an optimum.
+The historical expanding master stopped admitting columns at an 8 MiB key limit. Its original eight-hour run and executable fingerprint are documented in the [archived baseline](benchmark-results/baselines/README.md).
+
+### Expanding master repair
+
+The opt-in expanding search shares an exact, byte-bounded history between neighborhood and master replay. A key includes ordered bookings and manifests, concrete routes and weights, and the selected projects and construction times. Replay inputs are fixed within a run. Construction requests have a separate key namespace that preserves mission order and weights so duplicate inputs can be skipped before the scheduler. An interrupted replay does not enter the history. After eviction, a sufficiently old proposal can be evaluated again.
+
+When admission needs room, the master can compact a fully processed pool. It prefers discarding older alternatives from spacecraft with multiple entries and retains recent alternatives when possible. Pending pairs and the incumbent are held separately. A bounded retired-key history discourages immediate readmission. At stagnation, some restart constructions favor missions omitted from the exploratory plan. These are heuristic choices. Neither the pool nor the replay history certifies that a plateau is optimal.
+
+For a key of length K, key construction and an expected hash-table lookup cost O(K). Worst-case lookup may scan the retained history. A compaction costs O(P + B), where P is the number of active columns and B is their serialized size. A column has at most O(log P) sampled older partners. Storage includes the pool, histories, and full-plan validation workspace. The pool charge and history limits scale with the configured memory budget and are capped at 32 MiB and 12 MiB respectively. The retired history uses one-quarter of the history allowance. Charges estimate container overhead. The process-wide budget still uses cooperative working-set sampling.
+
+Expanding checkpoints use version 2 and save the ordered histories, active columns, master cursor and frontier, exploratory plan, RNG, stagnation counters and incumbent discovery time. The incumbent and exploratory plan are replayed on restore. Measured execution times influence the adaptive policy, so different interruption boundaries can change subsequent decisions. Use the original executable for historical expanding checkpoints.
+
+`EXPANDING_MASTER` counts spacecraft itinerary observations, including repetitions. `SEARCH_REPAIR` reports cumulative admission, eviction, repeated construction inputs, repeated master candidates and repeated neighborhood candidates, in that order after elapsed time. The last three fields count avoided work at different stages. None measures the number of distinct plans across an entire run.
+
+Welfare mode orders plans by lower unmet critical consumption, higher population-weighted essential coverage, lower critical ending shortage, higher urgent service, higher overall external service, and then the active score. Legacy and Expanded cross-scores can move downward when higher-ranked outcomes improve. The experimental overall score is separate and uses normalized elapsed time and peak working set. A plateau in intrinsic plan quality can therefore coincide with a falling overall score. Realized evaluations add urgent requests as they are activated by simulation. No official competition coefficients are assumed.
 
 ### Configuration selection at preflight
 
-Use expanding hybrid with welfare priority for the Small eight-hour experiment. The matched preflight found the strongest scarcity result in that configuration, with higher memory use and mixed realized outcomes on urgent events. Keep indexed, pruned anytime scheduling for Medium, Large and Extreme. The extended search, rather than replacing defaults, is selected explicitly for Small. The native HiGHS probe is standalone. OR-Tools and Pagmo2 are absent from the delivery path. Static itinerary enumeration, historical multistart and neighborhood-only strategies remain reproducible controls.
+The original Small eight-hour experiment used expanding hybrid with welfare priority. The matched preflight found the strongest scarcity result in that configuration, with higher memory use and mixed realized outcomes on urgent events. Indexed, pruned anytime scheduling remained the delivery configuration for larger workloads. The native HiGHS probe is standalone. Static itinerary enumeration, historical multistart and neighborhood-only strategies remain reproducible controls.
 
 For Medium, Large, and Extreme, use the following benchmark commands with the same Release x64 executable. The time limits are those exercised by the delivery matrix. The Extreme run includes a reserve for simulation of a partial plan.
 
@@ -197,3 +211,129 @@ $exe = '.\x64\hybrid-bin\ChronosNexus.exe'
 ```
 
 The Small runner includes distance, replanning counts and timing, route-node counts for the retained plan and simulation, and the experimental overall score in final-results.json. The run log preserves full assignment traces. The chart plots nominal Legacy cross-scores even when welfare is the active policy. Use the welfare outcomes in the CSV alongside the chart, and use the realized JSON for conclusions about executed deliveries. A missing average replanning time means no timed replanning operations occurred. The checkpoint replay uses the original policy and has a separate time allowance.
+
+### Post-experiment commands
+
+Build Release x64 and run the commands from the repository root. Start with short runs before increasing `-Hours`. Each command needs a fresh output directory.
+
+```powershell
+$exe = '.\ChronosNexus\x64\Release\ChronosNexus.exe'
+$run = '.\ChronosNexus\Run-LongSearch.ps1'
+& $exe --self-test
+& .\ChronosNexus\Test-LongSearchRepair.ps1 -Executable $exe -OutputDirectory '.\x64\repair-pressure-new'
+& $run -Executable $exe -OutputDirectory '.\x64\small-repair-245s' -Size small -Scenario dynamic -Seed 20261217 -Strategy expanding-hybrid -Welfare -Seconds 245
+& $run -Executable $exe -OutputDirectory '.\x64\small-repair-long' -Size small -Scenario dynamic -Seed 20261217 -Strategy expanding-hybrid -Welfare -Hours 8
+& $run -Executable $exe -OutputDirectory '.\x64\medium-fixed-long' -Size medium -Scenario scarcity -Seed 20271117 -Strategy fixed -Welfare -Hours 2
+& $run -Executable $exe -OutputDirectory '.\x64\large-anytime-long' -Size large -Scenario dynamic -Seed 20271119 -Strategy baseline -Welfare -Hours 2
+& $run -Executable $exe -OutputDirectory '.\x64\extreme-anytime-long' -Size extreme -Scenario standard -Seed 20271121 -Strategy baseline -Welfare -Hours 2
+```
+
+These are configurable experiment commands. The eight-hour repaired configuration and the two-hour configurations have no measured quality guarantees. The `baseline` strategy uses ordinary budget-aware planning and does not write a search checkpoint. To resume a repaired Small checkpoint while retaining the first segment's complete evidence, copy its directory and resume in that copy.
+
+```powershell
+Copy-Item -LiteralPath '.\x64\small-repair-long' -Destination '.\x64\small-repair-resumed' -Recurse
+& $run -Executable $exe -OutputDirectory '.\x64\small-repair-resumed' -Size small -Scenario dynamic -Seed 20261217 -Strategy expanding-hybrid -Welfare -Hours 2 -Resume
+```
+
+Keep the same executable and configuration on resume. Outputs include a configuration manifest, raw run log and stderr, final JSON, and for long-search modes an incumbent checkpoint, progress and milestone CSVs, and a convergence SVG. The [short matched measurements](benchmark-results/long-search-repair.csv) include the executable fingerprints. The historical expanding control uses commit `ca254cb74a8d2f48531cc3e27ede386d6d70e937` and the original executable preserved locally in `x64/hybrid-bin`.
+
+### Progressive initial scheduling
+
+Use `-Progressive` with an existing non-exact long-search mode. After initial validation, construction uses up to 65% of the remaining planning allowance and optional candidate planning can run until 82%. The remaining allowance goes to the existing long search. Final simulation keeps its separate reserve. If a phase ends early, the next phase starts immediately. If a phase reaches its deadline, the incumbent comes from a completed validation. The planner can validate the latest append-only prefix before starting the next phase. Time limits are cooperative. A costly replay or checkpoint write can reduce the effective search allowance.
+
+Repeated scheduler calls reuse exact route queries on the same graph and revision. The query key contains origin, destination, cargo and every route weight. Spacecraft availability, fuel and stock reservations are checked for each schedule. The cache retains at most 12,288 entries and 2 MiB of path-ID payload. Lookup is O(log C) for C cached queries plus path copying. Cache misses retain the existing Dijkstra complexity. The cache is rebuilt after resume. It stores derived route results, while the checkpoint retains the incumbent and the relevant history and optimizer state.
+
+Before routing, the scheduler checks that both inventory accounts exist and their capacities can accommodate the cargo. If the source timeline has no bookings or rate changes, its maximum stock through the deadline is a safe upper bound. That check uses two expected-constant-time account lookups. Missions that depend on an enabling arrival remain eligible for the existing retry pass. On a cut prefix, the existing local improver receives all unassigned missions and can repair affected bookings before trying a different full order. Full nominal replay still validates every candidate that can replace the incumbent. The simulator shares the read-only galaxy during such replays, removing the O(V + E) graph copy from each replay without route-changing events. The first event that calls a graph mutator still costs O(V + E) time and space for an isolated graph copy.
+
+Run one size and one budget at a time from the repository root. The runner records milestone snapshots from the incumbent trace and emits only milestones reached within the run's finalization allowance. Snapshots are nominal forecasts. The final JSON reports realized outcomes separately when simulation finishes.
+
+```powershell
+$exe = '.\ChronosNexus\x64\Release\ChronosNexus.exe'
+$runner = '.\ChronosNexus\Run-LongSearch.ps1'
+$milestones = 60, 300, 900, 1800, 3600, 7200, 14400, 28800
+$seconds = $milestones[1]  # Select the requested budget. Index 1 is five minutes.
+$size = 'large'           # Select small, medium, large, or extreme.
+$configurations = @{
+    small   = @{ Scenario='dynamic';  Seed=20261217; Strategy='expanding-hybrid' }
+    medium  = @{ Scenario='scarcity';  Seed=20271117; Strategy='fixed'; Progressive=$true }
+    large   = @{ Scenario='dynamic';  Seed=20271119; Strategy='fixed'; Progressive=$true }
+    extreme = @{ Scenario='standard'; Seed=20271121; Strategy='fixed'; Progressive=$true }
+}
+$options = $configurations[$size]
+& $runner @options -Executable $exe -Size $size -Seconds $seconds -Welfare -OutputDirectory ".\x64\$size-scalability-$seconds"
+```
+
+For a matched comparison, run `Compare-ProgressiveScheduling.ps1` with the same executable, size, scenario, seed and budget. It runs the indexed, fixed and progressive configurations sequentially in separate child directories and exports `comparison.csv`. For resume, copy the prior output directory, keep its executable and configuration, retain `-Progressive` when originally specified, and add `-Resume` with the additional time budget.
+
+Fixed search keeps the tested operator order. Adaptive and expanding-hybrid remain available when operator adaptation is the focus of an experiment. The final JSON's `nominal_search` record contains the best incumbent's discovery time and the time since it was found. A long interval without an improvement records observed diminishing returns. It does not certify exhaustion of the feasible search space. In-progress construction calls are cooperatively interruptible and are not serialized. Recovery starts from the saved validated incumbent and the recorded search state.
+
+### Coordinated search experiment
+
+`-Strategy coordinated` extends the expanding master and enables progressive construction. The existing destroy-rebuild slot rotates through unassigned missions and broadens a geographically related group as stagnation increases. It releases terminal bookings on affected spacecraft, then invokes the existing repairer with the retained schedule and inventories. It tries three existing route weight configurations on successive sweeps. Other operators still explore individual assignments and infrastructure portfolios. The existing adaptive selector uses operator wins and measured cost, with more opportunities for coordinated repair during stagnation. The best validated incumbent and the exploratory plan remain separate.
+
+The local repairer reconstructs the ledger for retained reservations once per repair and copies only affected accounts for each insertion or exchange. A cheap physical and stock bound screens impossible insertions before constrained routing. A context key includes the starting plan, focus, radius and route profile. Repeated contexts within the bounded history bypass repair. Full nominal replay still validates surviving distinct plans before they can replace the incumbent. The repair may leave feasible alternatives unexplored because it uses the existing bounded local repairer and focuses on spacecraft suffixes. This operator has no optimality certificate.
+
+For M missions and A assignments, identifying a focus and related suffixes costs expected O(M + A). Each proposal then incurs the existing local repair costs, including building the global ledger, constrained routing on changed legs, and testing affected account timelines. Candidate replay remains a full simulation. Memory includes one candidate and the existing bounded histories and itinerary pool. The focus cursor, local move and skip counts, operator statistics, random state and exploratory plan are saved with the checkpoint. The search identity distinguishes coordinated checkpoints from ordinary expanding-hybrid checkpoints.
+
+To run a matched test, use the size and budget selection above and set the selected configuration's strategy to `coordinated`. Run the same configuration with `expanding-hybrid` and `fixed` in separate directories. Keep `-Progressive`, the objective, seed and budget identical. Resume with the same strategy in a copy of that run's directory. The `COORDINATED` log records operator-specific work, and the final JSON includes its totals alongside forecast and realized metrics. Use coordinated as a Small and Medium comparison mode. The measured Large and Extreme cases still favor progressive fixed when service, unmet consumption, and memory are the priorities.
+
+```powershell
+# Select one size and duration per run.
+$size = 'medium'
+$seconds = 900
+$options = $configurations[$size].Clone()
+$options.Strategy = 'coordinated'
+$options.Progressive = $true
+$out = ".\x64\coordinated-$size-$seconds"
+& $runner @options -Executable $exe -Size $size -Seconds $seconds -Welfare -OutputDirectory $out
+# Optional continuation with an additional budget.
+Copy-Item -LiteralPath $out -Destination "$out-resume" -Recurse
+& $runner @options -Executable $exe -Size $size -Seconds 300 -Welfare -OutputDirectory "$out-resume" -Resume
+```
+
+### Final objective and experiment commands
+
+Protected welfare is an opt-in policy. It orders plans by lower unmet critical consumption, lower critical ending shortage, higher population-weighted essential coverage, higher urgent service, higher external service, and then the existing normalized Expanded score. Each component is rounded independently to nine decimal places for comparison. This fixed lexicographic key is transitive and keeps ties with the incumbent. Improving a lower-ranked metric alone cannot displace a plan with better critical outcomes. Unmet critical consumption can still justify lower ending stock. There is no new feasibility constraint or official competition weight.
+
+If a candidate is no better in every component of this key, it cannot replace the incumbent. Raw completion counts, fuel and other outcome indicators remain available for comparisons. The dominance guarantee applies to the key and its aggregates, so a change can still improve weighted service while reducing the number of completions.
+
+In the Expanded score, resource security includes normalized stock and consumption losses, and population-weighted coverage approximates survival. Development terms represent economic, scientific, and territorial proxies. External on-time cargo represents success and unmet service. Fuel proxies energy use, while transportation, construction, waste, and risk have their existing normalizations. Completion and failure counts are reported separately. Forecast and realized scores remain distinct, and elapsed time and working set belong to the experimental overall evaluation. The final policy uses the weighted score for residual trade-offs and does not require maintaining a Pareto archive.
+
+The corrected coordinated search allocates exploratory attempts to every operator and otherwise uses existing incumbent wins relative to measured operator time. It no longer schedules an extra repair on every second stagnant iteration. The route, inventory, and replay checks remain in place. Progressive aid coordination reuses its already replayed static forecast only after applying the same publication checks, removing one redundant simulation. Extreme still relies on the verified indexed/pruned router and its progressive construction deadline.
+
+Run one size and one duration per invocation. The executable below is the Release x64 artifact used for final validation. A new Release x64 build from Visual Studio normally writes to `ChronosNexus/x64/Release`. Every fresh run requires a new directory.
+
+```powershell
+$exe = '.\x64\final-delivery-20261128-123415\bin\ChronosNexus.exe'
+$run = '.\ChronosNexus\Run-LongSearch.ps1'
+$size = 'small'  # small, medium, large, extreme
+$hours = 0.5     # 0.5, 1, 2, 4, 8
+$matrix = @{
+    small   = @{ Scenario='dynamic';  Seed=20261217; Strategy='expanding-hybrid'; Welfare=$true }
+    medium  = @{ Scenario='scarcity';  Seed=20271117; Strategy='coordinated';     Progressive=$true; ProtectedWelfare=$true }
+    large   = @{ Scenario='dynamic';  Seed=20271119; Strategy='fixed';           Progressive=$true; ProtectedWelfare=$true }
+    extreme = @{ Scenario='standard'; Seed=20271121; Strategy='fixed';           Progressive=$true; ProtectedWelfare=$true }
+}
+$options = $matrix[$size]
+$out = ".\x64\final-experiment-$size-$((Get-Date).ToString('yyyyMMdd-HHmmss'))"
+& $run @options -Executable $exe -Size $size -Hours $hours -OutputDirectory $out
+# To resume with an additional budget, preserve the original segment.
+Copy-Item -LiteralPath $out -Destination "$out-resume" -Recurse
+& $run @options -Executable $exe -Size $size -Hours 0.5 -OutputDirectory "$out-resume" -Resume
+```
+
+For the matched Small eight-hour comparison, use the Small row, set `$hours = 8`, and keep historical welfare. This uses the original dimensions, seed, event scenario, objective and default memory budget. Compare against the original archive's nominal trace and completed event simulation separately. A protected-welfare companion run requires a different directory and can be compared using the unchanged Expanded and Legacy cross-scores and raw outcomes. The milestones are 1, 5, 15, 30, 60, 120, 240 and 480 minutes. The final JSON and CSV keep nominal and realized values separate.
+
+For a shorter matched strategy comparison, select a size and set `$seconds` to 300, 900 or 1800. Keep the objective fixed across the three invocations. Each invocation runs sequentially and has its own checkpoint and output directory.
+
+```powershell
+$seconds = 900
+$options = $matrix[$size].Clone()
+$options.Remove('Welfare')
+$options.ProtectedWelfare = $true
+$options.Progressive = $true
+foreach ($strategy in 'fixed', 'expanding-hybrid', 'coordinated') {
+    $options.Strategy = $strategy
+    & $run @options -Executable $exe -Size $size -Seconds $seconds -OutputDirectory "$out-$seconds-$strategy"
+}
+```

@@ -32,6 +32,9 @@ void testPlanImprovement() {
     require(longChain.missionsScheduled == 2, "Cache changed the bounded three-leg retry outcome.");
     const auto improvedChain = PlanImprover::improve(longChain, {first, second, third}, {ship},
         graph, longChainBalances, {}, 30);
+    const auto prunedRepair = PlanImprover::improve(longChain, {first, second, third}, {ship},
+        graph, longChainBalances, {}, 30, false, true);
+    requireSamePlan(prunedRepair, improvedChain);
     const auto chainActual = SimulationEngine::run(graph, longChainBalances, {first, second, third},
         {ship}, improvedChain, {});
     require(improvedChain.locallyRecovered == 1 && chainActual.completed == 3 &&

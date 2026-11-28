@@ -8,7 +8,7 @@ Enable the experimental security-priority policy with `--security-priority` in P
 
 The [computational budget and anytime planner](ChronosNexus/ANYTIME.md) describes the optional time and working-set controls, validated schedule prefixes, and separate forecast and simulation statuses.
 
-The [extended civilization search](ChronosNexus/ANYTIME.md#extended-civilization-search) adds opt-in fixed and adaptive multistart search, recoverable checkpoints, and a reproducible eight-hour Small experiment. Existing benchmark modes remain available for comparison.
+The [extended civilization search](ChronosNexus/ANYTIME.md#extended-civilization-search) adds opt-in fixed and adaptive multistart search and recoverable checkpoints. The [original eight-hour Small experiment](ChronosNexus/benchmark-results/baselines/README.md) and the [matched repair measurements](ChronosNexus/benchmark-results/README.md#long-search-repair-evaluation) document search efficiency and solution quality. Existing benchmark modes remain available for comparison.
 
 The [exact hybrid experiment](ChronosNexus/ANYTIME.md#exact-hybrid-for-small-instances) systematically combines spacecraft itineraries and construction portfolios on Small instances. Its certificates concern the enumerated decision menu.
 
@@ -241,7 +241,7 @@ The original specification controls this check. Tracker items CN-001 through CN-
 | CN-015 | Time and space analysis | Documented throughout this README and the linked algorithm reports. |
 | CN-016 | Experiments at increasing scale | Verified at all four dimensions. Extreme evidence is a complete replay of a validated partial plan. |
 | CN-017 | Search-space reduction | Verified on matched work. Earlier experiments quantify exact prechecks and route-search reductions. |
-| CN-018 | Solution under a computational budget | Verified in the reported time and sampled working-set limits. A complete assignment or hard instantaneous memory enforcement is not established. The eight-hour experiment remains pending. |
+| CN-018 | Solution under a computational budget | The recorded eight-hour Small run returned a validated incumbent within budget and completed event simulation. Working-set enforcement is cooperative, and budget-limited plans may cover only part of the workload. |
 
 The professor asks for a population survival statistic. The delivered report measures population-weighted essential consumption coverage as a proxy. The model has no validated demographic outcome mechanism. Search counts distinguish replayed candidates, route-node expansions and the measured pruning denominator. The delivery CSV reports route-node expansions from the retained plan and simulation, not all discarded search work. No official competition scoring coefficients are assumed.
 

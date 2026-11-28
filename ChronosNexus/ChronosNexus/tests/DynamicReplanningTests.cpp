@@ -216,6 +216,8 @@ void testDynamicReplanning() {
         rerouted.replanningDecisions[0].previous->routeIds == std::vector<int>{1} &&
         rerouted.replanningDecisions[0].replacement->routeIds == std::vector<int>{2},
         "A blocked edge must invalidate and replace the exact pending route.");
+    require(graph.findRoute(1)->isAvailable,
+        "Event simulation must keep the input graph available to independent plan replays.");
     first.deadline = 4;
     const auto unreachable = SimulationEngine::run(graph, stock, {first, second}, {ship, other}, plan, {closure});
     require(unreachable.completed == 1 && unreachable.failed == 1 && unreachable.replanningDecisions.size() == 1 &&

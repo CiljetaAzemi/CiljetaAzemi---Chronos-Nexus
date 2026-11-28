@@ -51,6 +51,8 @@ struct LongSearchOptions {
     bool neighborhoods = false, acceptWorse = true;
     bool exactHybrid = false;
     bool expandingHybrid = false;
+    bool progressive = false;
+    bool coordinatedSearch = false;
     double reportSeconds = 30;
     // Experimental coefficients for quality, time, memory and operational burden.
     std::array<double, 4> coefficients{1, .05, .05, .1};
@@ -74,7 +76,7 @@ public:
         const std::vector<ResourceDemand>& accounts, const std::vector<ResourceDemand>& network,
         const std::vector<Spacecraft>& ships, const GalaxyGraph& graph, const CivilizationObjective& objective,
         const std::vector<Event>& knownSupply, double horizon, int firstAidId, bool indexedAid = true,
-        const AidRoutingOptions& aidRouting = {});
+        const AidRoutingOptions& aidRouting = {}, SimulationResult* validatedForecast = nullptr);
     // Construction events are generated from committed projects.
     static std::vector<Event> constructionEvents(const std::vector<Infrastructure>& projects,
         const InfrastructureOptimizationResult& construction);
@@ -86,5 +88,7 @@ public:
         const CivilizationObjective& objective, const std::unordered_set<int>& colonies,
         int budget, double horizon, const RouteWeights& weights,
         const std::vector<Event>& knownProductionChanges = {}, const CandidateObserver& observer = {},
-        double* validationSeconds = nullptr, int* evaluatedCandidates = nullptr);
+        double* validationSeconds = nullptr, int* evaluatedCandidates = nullptr,
+        bool pruneRepeatedScheduling = false, SchedulingRouteCache* sharedRoutes = nullptr,
+        InitialSchedulingProfile* candidateProfile = nullptr);
 };

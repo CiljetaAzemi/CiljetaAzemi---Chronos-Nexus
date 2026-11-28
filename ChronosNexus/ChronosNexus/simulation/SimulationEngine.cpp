@@ -65,7 +65,13 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
     PlanningBudget::checkpoint();
     SimulationResult result;
     result.scheduled = static_cast<int>(schedule.scheduled.size());
-    GalaxyGraph active = galaxy;
+    std::optional<GalaxyGraph> changedGraph;
+    const auto active = [&]() -> const GalaxyGraph& { return changedGraph ? *changedGraph : galaxy; };
+    const auto writableGraph = [&]() -> GalaxyGraph& {
+        if (!changedGraph)
+            changedGraph.emplace(galaxy);
+        return *changedGraph;
+    };
     std::unordered_map<int, std::unordered_map<ResourceType, Balance>> balances;
     for (const auto& p : planets) {
         PlanningBudget::checkpoint();
@@ -226,7 +232,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                         ++result.allocationWork.itineraryBuilds;
         }
         const auto ready = std::chrono::steady_clock::now();
-        auto replacement = recovery::findAssignment(mission, previous, active, plans, inventory, now,
+        auto replacement = recovery::findAssignment(mission, previous, active(), plans, inventory, now,
             result.nodesExplored, supply, reconsiderRisk);
         if (allocationNetwork) {
             result.allocationWork.donorShipCandidates += plans.size();
@@ -406,7 +412,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                             if (!timeBounds) {
                                 const auto start = std::chrono::steady_clock::now();
                                 if (!reverseAidGraph)
-                                    reverseAidGraph.emplace(active.reversed());
+                                    reverseAidGraph.emplace(active().reversed());
                                 timeBounds.emplace(Dijkstra::reverseTimeBounds(*reverseAidGraph, key.first));
                                 ++result.allocationWork.boundTrees;
                                 result.allocationWork.boundNodes += timeBounds->nodes;
@@ -459,7 +465,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                         auto& atDonor = tailsByLocation.at(job.origin);
                         recovery::ShipPlan update{atDonor.at(ordinal), {{&job, &*replacement}}};
                         const auto started = std::chrono::steady_clock::now();
-                        const auto tail = recovery::projectTail(update, active, now);
+                        const auto tail = recovery::projectTail(update, active(), now);
                         if (!tail)
                             throw std::logic_error("Accepted aid could not extend its indexed spacecraft itinerary.");
                         atDonor.erase(ordinal);
@@ -560,7 +566,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
         };
         auto addLeg = [&](SimulationResult& projection, const Mission& job, const ScheduledMission& leg, double sign) {
             RouteMetrics metrics;
-            if (!Dijkstra::measure(active, leg.routeIds, job.origin, job.destination, job.cargoAmount, metrics))
+            if (!Dijkstra::measure(active(), leg.routeIds, job.origin, job.destination, job.cargoAmount, metrics))
                 return false;
             projection.transportationCost += sign * metrics.distance * ships.at(leg.spacecraftId).operatingCost;
             projection.fuel += sign * metrics.fuel;
@@ -664,7 +670,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             for (size_t i = 0; i < plans.size(); ++i) {
                 auto& plan = plans[i];
                 shipOrdinal.emplace(plan.state.id, i);
-                if (const auto tail = recovery::projectTail(plan, active, now))
+                if (const auto tail = recovery::projectTail(plan, active(), now))
                     tailsByLocation[tail->currentLocation].emplace(i, *tail);
                 ++result.allocationWork.itineraryBuilds;
             }
@@ -702,17 +708,17 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             case EventType::RouteBlocked:
             case EventType::WormholeCollapse:
             case EventType::PirateBlockade:
-                if (const auto* edge = active.findRoute(id); edge && edge->isAvailable) {
-                    applied = active.blockRoute(id);
+                if (const auto* edge = active().findRoute(id); edge && edge->isAvailable) {
+                    applied = writableGraph().blockRoute(id);
                     repairPending(event, true);
                 } else {
-                    applied = active.blockRoute(id);
+                    applied = writableGraph().blockRoute(id);
                 }
                 break;
             case EventType::RouteRiskIncrease: {
-                const auto* edge = active.findRoute(id);
+                const auto* edge = active().findRoute(id);
                 const double oldRisk = edge ? edge->risk : 0;
-                applied = active.updateRouteRisk(id, event.severity);
+                applied = writableGraph().updateRouteRisk(id, event.severity);
                 if (!applied || event.severity <= oldRisk)
                     break;
                 const auto started = std::chrono::steady_clock::now();
@@ -731,7 +737,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                         auto cost = [&](const ScheduledMission& row) {
                             double total = 0;
                             for (int edgeId : row.routeIds)
-                                total += Dijkstra::edgeCost(*active.findRoute(edgeId), replacement->weights);
+                                total += Dijkstra::edgeCost(*active().findRoute(edgeId), replacement->weights);
                             return total;
                         };
                         if (cost(*replacement) < cost(previous)) {
@@ -866,7 +872,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
 
         RouteMetrics metrics;
         double arrival = 0;
-        const bool originalFeasible = Dijkstra::measure(active, entry.routeIds,
+        const bool originalFeasible = Dijkstra::measure(active(), entry.routeIds,
             mission.origin, mission.destination, mission.cargoAmount, metrics) &&
             MissionScheduler::feasible(mission, ship, now, metrics, arrival);
         if (recheckAllDepartures || !originalFeasible) {
@@ -874,7 +880,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             const auto start = std::chrono::steady_clock::now();
             bool found = false;
             for (const auto& weights : {entry.weights, RouteWeights{0, 1, 0}, RouteWeights{0, 0, 1}}) {
-                const auto alternative = Dijkstra::findShortestPath(active, mission.origin,
+                const auto alternative = Dijkstra::findShortestPath(active(), mission.origin,
                     mission.destination, weights, mission.cargoAmount);
                 result.nodesExplored += alternative.nodesExplored;
                 if (alternative.found &&

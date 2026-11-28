@@ -326,6 +326,16 @@ std::array<double, 5> CivilizationObjective::balancedKey(const CivilizationMetri
 
 bool CivilizationObjective::better(const CivilizationMetrics& candidate,
     const CivilizationMetrics& incumbent) const {
+    if (protectCriticalStock) {
+        const auto key = [](const CivilizationMetrics& m) {
+            const auto stable = [](double x) {
+                return std::abs(x) < 1e15 ? std::round(x * 1e9) / 1e9 : x;
+            };
+            return std::array{-stable(m.criticalUnserved), -stable(m.criticalEndingShortage),
+                stable(m.populationCoverage), stable(m.urgentService), stable(m.service), stable(m.score)};
+        };
+        return key(candidate) > key(incumbent);
+    }
     if (welfarePriority) {
         const auto key = [](const CivilizationMetrics& m) {
             return std::array{-m.criticalUnserved, m.populationCoverage, -m.criticalEndingShortage,
@@ -347,4 +357,10 @@ bool CivilizationObjective::better(const CivilizationMetrics& candidate,
         return key(candidate) > key(incumbent);
     }
     return candidate.score > incumbent.score + 1e-9;
+}
+
+CivilizationObjective CivilizationObjective::withProtectedWelfare() const {
+    auto copy = withWelfarePriority();
+    copy.protectCriticalStock = true;
+    return copy;
 }

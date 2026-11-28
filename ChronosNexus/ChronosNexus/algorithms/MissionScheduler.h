@@ -2,6 +2,8 @@
 
 #include <vector>
 #include <functional>
+#include <map>
+#include <tuple>
 #include "../models/Mission.h"
 #include "../models/Spacecraft.h"
 #include "../graph/GalaxyGraph.h"
@@ -65,12 +67,23 @@ struct InitialSchedulingProfile {
     bool useWorkspace = false;
     bool pruneRoutes = false;
     size_t carrierPrunes = 0, fuelPrunes = 0, foundQueries = 0, missingQueries = 0;
+    size_t stockPrunes = 0;
     long long foundNodes = 0, missingNodes = 0;
     double foundDistance = 0;
     size_t missionsTested = 0, retriesTested = 0, routeCalls = 0, routeHits = 0;
     size_t shipChecks = 0, inventoryChecks = 0, workspaceBytes = 0;
     long long nodes = 0, edges = 0;
     double routeSeconds = 0, inventorySeconds = 0, totalSeconds = 0;
+    double localImprovementSeconds = 0;
+};
+
+// Scoped to one planning run. Inventory and ship feasibility are always checked again.
+struct SchedulingRouteCache {
+    using Key = std::tuple<int, int, double, double, double, double, double, double>;
+    const GalaxyGraph* graph = nullptr;
+    std::uint64_t revision = 0;
+    size_t pathBytes = 0;
+    std::map<Key, PathResult> paths;
 };
 
 class MissionScheduler {
@@ -86,7 +99,8 @@ public:
         bool benefitAware = false,
         const std::function<void(const SchedulingResult&)>& publishPrefix = {},
         InitialSchedulingProfile* profile = nullptr,
-        bool preserveOrder = false
+        bool preserveOrder = false,
+        SchedulingRouteCache* sharedRoutes = nullptr
     );
     static bool feasible(const Mission& mission, const Spacecraft& ship,
         double departure, const RouteMetrics& route, double& arrival);
