@@ -73,7 +73,7 @@ The weights define an experimental trade-off. Mission completion, cargo delivery
 
 The recorded comparisons show higher delivered quantity for route-aware allocation on all three completed sizes and modest completion gains for the custom scheduler on medium and large. Conditional route repair reduced the number of route searches under paired closures while preserving the measured delivery and completion outcomes. Scheduling dominated the large run and was the stage at which extreme timed out. Detailed values, evidence, and run commands are in the [experimental evaluation](ChronosNexus/benchmark-results/README.md).
 
-The current method can miss feasible routes outside its tested route set. It does not reposition or refuel ships, or reassign missions after ship loss. Route closures affect pending departures, and supply shocks change inventories without creating new missions during execution. Aid deadlines use initial depletion estimates. Edge reliability influences ranking, while independent travel-time and failure variability is outside the current simulation. Construction production effects are modeled, while population and energy impacts are outside the evaluation.
+The scheduler can miss feasible routes outside its tested alternatives. Empty repositioning and refueling are outside the flight model. The event simulator can reassign pending work after spacecraft loss or route closure, and proactive scenario runs can schedule preventive deliveries after production changes. Planning uses conservative travel-time bounds and reliability-aware route selection. Coverage and fuel are proxies for population survival and energy use.
 
 ### Optional inventory-aware scheduling
 
@@ -89,7 +89,7 @@ The `phase2` mode improves a cached inventory-aware plan through bounded, depend
 
 ## Build and reproduce
 
-Use the [Visual Studio build and troubleshooting guide](ChronosNexus/BUILD.md) to build Release x64 and run the regression suite. The [experimental evaluation](ChronosNexus/benchmark-results/README.md) defines the datasets, variants, resource limits, and output fields.
+Use the [execution and recovery guide](ChronosNexus/RUNNING.md) for the four benchmark configurations, metric interpretation, and Windows and Kaggle recovery. The [Visual Studio build and troubleshooting guide](ChronosNexus/BUILD.md) covers Release x64 and regression testing.
 
 ### External JSON scenarios
 

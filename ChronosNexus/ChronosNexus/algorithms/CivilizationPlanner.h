@@ -52,6 +52,7 @@ struct LongSearchOptions {
     bool exactHybrid = false;
     bool expandingHybrid = false;
     bool progressive = false;
+    bool reconstructChains = false;
     bool coordinatedSearch = false;
     double reportSeconds = 30;
     // Experimental coefficients for quality, time, memory and operational burden.

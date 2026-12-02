@@ -1,5 +1,30 @@
 # Experimental evaluation and reproducibility
 
+## Chain reconstruction follow-up
+
+The V7 experiments extend two-spacecraft chain insertion and restrict indexed aid routing to a deadline-derived radius. The [continuation report](CHAIN-CONTINUATION.md) records these changes, the matched benchmark settings, and the remaining limitations.
+
+## Submission validation
+
+The final Windows Release x64 candidate retained the existing optimizer after two experimental edits failed the acceptance check. A restart that moved omitted missions forward without trimming the candidate list improved the original Small dynamic realized Expanded score from 73.28146 to 73.39308, with 24 original assignments in both 15-second runs. On held-out production cut, it reduced the original assignment count from 19 to 18, increased unmet consumption from zero to one, and lowered Expanded from 75.20749 to 74.39571. Manifest-order normalization by itself skipped the same number of master duplicates as the control, nine on dynamic and 25 on production cut. Both optimization edits were reverted. The [matched results](submission-validation.csv) preserve completion, shortage, cost-adjusted score, runtime, memory and search measurements for both experiments.
+
+A separate mission probe passed 1,000 shuffled inventory-aware schedules through the existing local repairer and nominal simulator. The best joint count remained 24. The audited 41-mission upper bound applies to the existing static mission rules and remains loose. Empty spacecraft relocation would require explicit flight, fuel, time, transportation, and risk accounting across planner, simulator, and recovery. This submission retains the current flight model.
+
+Benchmark output now reports realized original mission completions separately from total completions. The counts are read from original mission IDs after event simulation. Forecast assignment counts and realized completion counts remain distinct. The final Release x64 build passed all self-tests. An eight-second Small run followed by an eight-second resume in a copied directory completed event simulation in both segments and reported 24 of 50 original missions completed. The cumulative search counter advanced from 27,226 to 52,526. All nine recorded Windows baseline and archive checksums matched. The final source package still requires a fresh Linux preflight.
+
+### Mandatory scope at submission
+
+The original specification and tracker Requirements sheet agree on core IDs CN-001–018. CN-008 explicitly requires changing routes, resources, spacecraft and missions. The simulator handles all four classes. The Dynamic Events section labels its scenario list as examples. New-colony discovery, population-change events and temporary resource unavailability remain outside the supported event vocabulary. Construction events and production cuts modify resource production. Route failures, ship outages and incoming requests trigger existing selective recovery. The optional meta-optimizer and hybrid challenges have experimental implementations, with no established general superiority.
+
+### Performance statistics and measurement limits
+
+The professor explicitly requests state work and search-space reduction. The benchmark `SEARCH_COVERAGE` record and scenario JSON `performance` section expose the following measurable alternatives to a global search-space census.
+
+- **Routing state expansions** count expansion visits attributable to the reported retained schedule and completed simulation, plus retained allocation work where the benchmark reporting path supplies it. In ordinary Dijkstra a state is a vertex within one query. In constrained local routing a state is a live path label containing a vertex and accumulated route metrics. The constrained-label counter is a subset, and repeated visits across queries count separately. Rejected candidate work and interrupted route searches can be absent. Candidate evaluations remain a separate count.
+- **Route-extension pruning percentage** is `100 × immediately rejected extensions / examined extensions` for the constrained routing calls represented in the retained schedule. Each examined extension contributes at most one rejection. Rejections include edge eligibility, fuel and deadline checks, dominance, and the heuristic label cap. The ratio measures observed pruning within this routing subproblem. It excludes branches never generated, labels deactivated later, and whole-plan pruning. The value is unavailable when the denominator is zero.
+- **Population survival proxy** is population-weighted essential consumption coverage. In the Expanded model each populated location divides its population weight evenly among its applicable food and medicine accounts. Each account contributes its weighted unmet fraction, capped at one. Coverage is one minus the weighted mean of those fractions. The model has no mortality or demographic transition, so coverage cannot give a literal survival rate. The fuel field measures spacecraft fuel consumed and serves as an operating energy proxy. The model has no calibrated fuel-to-energy conversion.
+- **Elapsed time and memory** in scenario JSON are sampled before result serialization. Peak bytes use Windows peak working set or Linux peak RSS and exclude the parent runner. Average replanning time is realized replanning seconds divided by the number of replans. It is unavailable when no replans occurred.
+
 ## Research questions
 
 The evaluation examines scaling under fixed resource budgets, the effect of ship ranking on mission completion, the effect of routing information on delivered cargo, the strategic value of infrastructure selection, and the cost of conditional route recomputation. The algorithms and experimental score are defined in the [technical report](../../README.md).

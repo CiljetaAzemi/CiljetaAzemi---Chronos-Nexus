@@ -350,6 +350,21 @@ void writeResult(Input input, std::ostream& destination, PlanningBudget* clock) 
             {"trial_committed_cargo", coordinated.work.committedCargo}, {"retained", coordinated.retained}}},
         {"planned", planned}, {"simulation", simulation}, {"processing_seconds", measurements.elapsed()}
     };
+    const auto reduction = benchmark::routeExtensionPrunedPercent(schedule);
+    const auto peak = clock ? clock->peakBytes() : PlanningBudget({}).peakBytes();
+    result["performance"] = {
+        {"routing_state_expansions_retained_schedule_and_simulation",
+            hasForecast ? Json(schedule.nodesExplored + (hasSimulation ? actual.nodesExplored : 0)) : Json(nullptr)},
+        {"constrained_route_states_expanded_retained_schedule", schedule.constrainedStatesExpanded},
+        {"route_extensions_examined_retained_schedule", schedule.searchArcs},
+        {"route_extensions_pruned_retained_schedule", schedule.prunedArcs},
+        {"route_extension_pruned_percent_retained_schedule", reduction ? Json(*reduction) : Json(nullptr)},
+        {"plan_candidate_evaluations", clock ? anytime.evaluated : plan.evaluated},
+        {"average_realized_replan_seconds",
+            hasSimulation && actual.replans ? Json(actual.replanSeconds / actual.replans) : Json(nullptr)},
+        {"elapsed_before_serialization_seconds", measurements.elapsed()},
+        {"peak_process_resident_bytes", peak ? Json(peak) : Json(nullptr)}
+    };
     if (clock) {
         Json trace = Json::array();
         std::vector<int> unassigned;

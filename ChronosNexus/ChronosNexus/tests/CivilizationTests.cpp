@@ -376,8 +376,17 @@ void testCivilization() {
         const CivilizationObjective objective(stock, {}, {}, {3}, 4, 0, weights);
         CivilizationPlan plan;
         plan.forecastScore = objective.evaluate(SimulationEngine::run(graph, stock, {}, {}, {}, {}, {}, false, 4), {}).score;
+        auto stoppedPlan = plan;
+        const auto stopped = CivilizationPlanner::coordinateAid(stoppedPlan, {}, stock, stock,
+            {expensive, cheap}, graph, objective, {}, 4, 1, true, {true, {}, [] { return true; }});
+        require(!stopped.retained && stoppedPlan.schedule.scheduled.empty() &&
+            stoppedPlan.forecastScore == plan.forecastScore,
+            "An aid cutoff before the first probe must preserve the validated incumbent.");
+        bool stop = false;
         const auto aid = CivilizationPlanner::coordinateAid(plan, {}, stock, stock, {expensive, cheap},
-            graph, objective, {}, 4, 1);
+            graph, objective, {}, 4, 1, true, {true,
+                [&](const SimulationResult::AllocationWork&) { stop = true; },
+                [&] { return stop; }});
         require(aid.retained && aid.missions.size() == 1 && aid.missions[0].destination == 3 &&
             plan.schedule.scheduled[0].spacecraftId == cheap.id,
             "Saving critical stock may justify the longer route, while otherwise equivalent ships favor lower cost.");

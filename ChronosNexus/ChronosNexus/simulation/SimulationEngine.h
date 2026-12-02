@@ -98,6 +98,7 @@ struct SimulationResult {
 struct AidRoutingOptions {
     bool reverseBounds = false;
     std::function<void(const SimulationResult::AllocationWork&)> progress;
+    std::function<bool()> stopAllocation;
 };
 
 class CivilizationObjective;

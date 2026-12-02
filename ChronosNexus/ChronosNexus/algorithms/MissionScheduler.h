@@ -53,6 +53,7 @@ struct SchedulingResult {
     int locallyRecovered = 0;
     long long searchArcs = 0;
     long long prunedArcs = 0;
+    long long constrainedStatesExpanded = 0;
     bool interrupted = false;
 };
 
@@ -100,7 +101,9 @@ public:
         const std::function<void(const SchedulingResult&)>& publishPrefix = {},
         InitialSchedulingProfile* profile = nullptr,
         bool preserveOrder = false,
-        SchedulingRouteCache* sharedRoutes = nullptr
+        SchedulingRouteCache* sharedRoutes = nullptr,
+        bool directRoutesOnly = false,
+        const SchedulingResult* seed = nullptr
     );
     static bool feasible(const Mission& mission, const Spacecraft& ship,
         double departure, const RouteMetrics& route, double& arrival);

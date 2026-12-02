@@ -9,6 +9,7 @@ param(
     [switch]$Welfare,
     [switch]$ProtectedWelfare,
     [switch]$Progressive,
+    [switch]$ReconstructChains,
     [ValidateRange(1,1048576)][int]$MemoryMiB = 1024,
     [ValidateRange(5,4294967)][int]$Seconds,
     [switch]$Resume
@@ -52,6 +53,11 @@ if ($Progressive) {
     $configuration.progressive = $true
     $common += '--progressive-initial'
 }
+if ($ReconstructChains) {
+    if ($Strategy -in 'baseline','exact-hybrid') { throw 'Chain reconstruction requires a non-exact search strategy.' }
+    $configuration.reconstruct_chains = $true
+    $common += '--reconstruct-chains'
+}
 $identity = $configuration | ConvertTo-Json -Compress
 if ($Resume) {
     if (!(Test-Path -LiteralPath $manifest) -or (Get-Content -LiteralPath $manifest -Raw).Trim() -cne $identity) {
@@ -92,6 +98,15 @@ $result = [ordered]@{configuration=$configuration; requested_additional_seconds=
     search_process_seconds=[double]$s[11]; peak_working_set_bytes=[long]$s[12]; stop_reason=$s[13];
     stop_stage=$s[14]; search_log=[IO.Path]::GetFileName($log); replay_log=$null; realized=$null}
 if ($simulationLog) { $result.replay_log = [IO.Path]::GetFileName($simulationLog) }
+$coverage = Read-LastRecord $log 'SEARCH_COVERAGE'
+if ($coverage) {
+    $fields = $coverage.Split(',')
+    $result.search_coverage = [ordered]@{
+        routing_state_expansions=[long]$fields[1]; constrained_route_states_expanded=[long]$fields[2];
+        route_extensions_examined=[long]$fields[3]; route_extensions_pruned=[long]$fields[4];
+        route_extension_pruned_percent=if ($fields[5] -eq 'NA') { $null } else { [double]$fields[5] }
+    }
+}
 $repair = Read-LastRecord $log 'SEARCH_REPAIR'
 $coordinated = Read-LastRecord $log 'COORDINATED'
 if ($coordinated) {
@@ -131,6 +146,12 @@ if ($outcome) {
     $result.realized = [ordered]@{}
     for ($i=0; $i -lt $fields.Count; ++$i) { $result.realized[$fields[$i]] = [double]$values[$i+1] }
     $outcomeLog = if ($simulationLog) { $simulationLog } else { $log }
+    $original = Read-LastRecord $outcomeLog 'ORIGINAL_OUTCOME'
+    if ($original) {
+        $fields = $original.Split(',')
+        $result.realized.original_completed = [long]$fields[1]
+        $result.realized.original_obligations = [long]$fields[2]
+    }
     $details = Read-LastRecord $outcomeLog 'RESULT'
     if ($details) {
         $detail = $details.Split(',')

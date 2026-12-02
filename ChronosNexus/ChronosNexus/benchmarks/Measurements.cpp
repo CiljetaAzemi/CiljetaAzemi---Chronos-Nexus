@@ -8,9 +8,22 @@
 #define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__linux__)
+#include <sys/resource.h>
 #endif
 
 namespace benchmark {
+void reportSearchCoverage(const SchedulingResult& schedule, long long measuredRouteStates) {
+    const auto reduction = routeExtensionPrunedPercent(schedule);
+    std::cout << "SEARCH_COVERAGE," << measuredRouteStates << ',' << schedule.constrainedStatesExpanded
+              << ',' << schedule.searchArcs << ',' << schedule.prunedArcs << ',';
+    if (reduction)
+        std::cout << *reduction;
+    else
+        std::cout << "NA";
+    std::cout << '\n';
+}
+
 double Measurements::elapsed() const {
     return std::chrono::duration<double>(Clock::now() - started).count();
 }
@@ -92,10 +105,18 @@ void reportResults(const std::vector<Mission>& missions, int inputMissionCount, 
         std::cout << "Peak working set: " << memory.PeakWorkingSetSize << " bytes\n";
         std::cout << "MEMORY," << memory.PeakWorkingSetSize << std::endl;
     }
+#elif defined(__linux__)
+    rusage usage{};
+    if (getrusage(RUSAGE_SELF, &usage) == 0) {
+        const auto peak = static_cast<unsigned long long>(usage.ru_maxrss) * 1024;
+        std::cout << "Peak resident set: " << peak << " bytes\n";
+        std::cout << "MEMORY," << peak << std::endl;
+    }
 #endif
     if (inventoryMode)
         std::cout << "CACHE," << schedule.routeCacheHits << ',' << schedule.routeCachePeakEntries
                   << ',' << schedule.routeCachePeakPayloadBytes << ',' << schedule.routeCacheInvalidations << '\n';
+    reportSearchCoverage(schedule, allocation.nodesExplored + schedule.nodesExplored + actual.nodesExplored);
     if (improve)
         std::cout << "LOCAL," << schedule.searchTrials << ',' << schedule.acceptedMoves << ','
             << schedule.locallyRecovered << ',' << schedule.searchArcs << ',' << schedule.prunedArcs << '\n';

@@ -1,11 +1,21 @@
 #pragma once
 
 #include <chrono>
+#include <optional>
 #include "../algorithms/InfrastructureOptimizer.h"
 #include "../simulation/SimulationEngine.h"
 
 namespace benchmark {
 using Clock = std::chrono::steady_clock;
+
+// Each examined extension is either rejected immediately or admitted.
+inline std::optional<double> routeExtensionPrunedPercent(const SchedulingResult& schedule) {
+    if (schedule.searchArcs == 0)
+        return std::nullopt;
+    return 100.0 * schedule.prunedArcs / schedule.searchArcs;
+}
+
+void reportSearchCoverage(const SchedulingResult& schedule, long long measuredRouteStates);
 
 class Measurements {
 public:

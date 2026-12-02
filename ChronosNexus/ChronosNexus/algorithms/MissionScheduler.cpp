@@ -57,7 +57,7 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
     const RouteWeights& weights, bool earliestArrival,
     const std::function<void(size_t)>& progress, const InventoryPlanningInput* inventory, bool benefitAware,
     const std::function<void(const SchedulingResult&)>& publishPrefix, InitialSchedulingProfile* profile,
-    bool preserveOrder, SchedulingRouteCache* sharedRoutes) {
+    bool preserveOrder, SchedulingRouteCache* sharedRoutes, bool directRoutesOnly, const SchedulingResult* seed) {
     using Clock = PlanningBudget::Clock;
     const auto started = Clock::now();
     RouteSearchWorkspace workspace;
@@ -65,6 +65,38 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
     std::optional<InventoryReservations> reservations;
     if (inventory)
         reservations.emplace(inventory->balances);
+    if (seed) {
+        if (!reservations)
+            throw std::invalid_argument("Schedule extension requires inventory.");
+        result = *seed;
+        result.rejectedMissionIds.clear();
+        result.interrupted = false;
+        std::unordered_map<int, Spacecraft*> fleet;
+        std::unordered_map<int, const Mission*> jobs;
+        std::unordered_set<int> booked;
+        for (auto& ship : ships)
+            fleet.emplace(ship.id, &ship);
+        for (const auto& job : missions)
+            jobs.emplace(job.id, &job);
+        for (const auto& leg : seed->scheduled) {
+            PlanningBudget::checkpoint();
+            const auto& job = *jobs.at(leg.missionId);
+            auto& ship = *fleet.at(leg.spacecraftId);
+            const auto revised = seed->revisedOrigins.find(job.id);
+            const int origin = revised == seed->revisedOrigins.end() ? job.origin : revised->second;
+            if (!booked.insert(job.id).second || ship.currentLocation != origin ||
+                ship.availableAt > leg.departureTime || ship.currentFuel < leg.fuelUsed ||
+                !reservations->adjust(origin, job.destination, job.cargoType,
+                    leg.departureTime, leg.arrivalTime, job.cargoAmount))
+                throw std::invalid_argument("Invalid seed schedule for extension.");
+            ship.currentLocation = job.destination;
+            ship.availableAt = leg.arrivalTime;
+            ship.currentFuel -= leg.fuelUsed;
+        }
+        if (!reservations->feasible())
+            throw std::invalid_argument("Seed inventory cannot be reconstructed.");
+        std::erase_if(missions, [&](const Mission& job) { return booked.contains(job.id); });
+    }
     // These independent limits bound both map overhead and allocated path storage.
     constexpr size_t maxCachedRoutes = 12288;
     constexpr size_t maxPathBytes = 2 * 1024 * 1024;
@@ -73,6 +105,25 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
     auto& routes = cache.paths;
     auto& pathBytes = cache.pathBytes;
     auto findRoute = [&](const Mission& mission, const RouteWeights& w) {
+        if (directRoutesOnly) {
+            PathResult path;
+            double cost = std::numeric_limits<double>::infinity();
+            for (const auto& edge : galaxy.getRoutes(mission.origin)) {
+                if (edge.to != mission.destination || !Dijkstra::usable(edge, mission.cargoAmount))
+                    continue;
+                const double weight = Dijkstra::edgeCost(edge, w);
+                if (weight >= cost)
+                    continue;
+                cost = weight;
+                path.found = true;
+                path.path = {edge.from, edge.to};
+                path.routeIds = {edge.id};
+                path.metrics = {};
+                path.metrics.add(edge);
+                path.totalCost = weight;
+            }
+            return path;
+        }
         auto search = [&] {
             const auto began = profile ? Clock::now() : Clock::time_point{};
             if (profile)
@@ -285,7 +336,7 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
     std::vector<const Mission*> retry;
     size_t processed = result.rejectedMissionIds.size();
     try {
-        size_t nextPublication = 1;
+        size_t nextPublication = seed ? seed->scheduled.size() + 1 : 1;
         for (const auto& mission : missions) {
             PlanningBudget::checkpoint();
             if (profile)
@@ -302,7 +353,7 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
             if (publishPrefix && result.scheduled.size() == nextPublication) {
                 result.missionsScheduled = static_cast<int>(result.scheduled.size());
                 publishPrefix(result);
-                nextPublication *= 2;
+                nextPublication += seed ? std::max<size_t>(128, nextPublication / 8) : nextPublication;
             }
         }
         if (inventory && !retry.empty()) {

@@ -18,6 +18,15 @@ void testInventoryAndCache() {
     require(chainRun.completed == 2 && chainRun.inventoryFailures == 0 &&
         chainPlan.recoveredMissionIds == std::vector<int>{second.id},
         "The second pass must recover the chain using the first delivery as inventory.");
+    const auto seed = MissionScheduler::schedule({first}, {ship}, graph, {}, false, {}, &chainPlanning);
+    const auto extension = MissionScheduler::schedule({first, second}, {ship}, graph, {}, false,
+        {}, &chainPlanning, false, {}, nullptr, false, nullptr, false, &seed);
+    const auto extended = SimulationEngine::run(graph, chainBalances, {first, second}, {ship}, extension, {});
+    require(extension.scheduled.size() == 2 && extension.scheduled.front().missionId == first.id &&
+        extension.scheduled.front().routeIds == seed.scheduled.front().routeIds &&
+        extension.scheduled.front().departureTime == seed.scheduled.front().departureTime &&
+        extended.completed == 2 && extended.inventoryFailures == 0,
+        "Extending a validated seed must keep its booking and use the resulting ship and stock state.");
     SchedulingRouteCache chainCache;
     InitialSchedulingProfile chainProfile;
     auto stagedCarrier = ship;

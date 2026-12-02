@@ -21,6 +21,7 @@
 #include <cmath>
 #include <bit>
 #include <charconv>
+#include <system_error>
 #include "../third_party/nlohmann/json.hpp"
 #ifdef _WIN32
 #define NOMINMAX
@@ -147,8 +148,18 @@ void replaceCheckpoint(const std::string& path, const Json& state) {
             throw std::runtime_error("Cannot write optimization checkpoint.");
     }
 #ifdef _WIN32
-    if (!MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        throw std::runtime_error("Cannot publish optimization checkpoint.");
+    DWORD error;
+    for (DWORD delay = 5;; delay *= 2) {
+        if (MoveFileExW(temporary.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return;
+        error = GetLastError();
+        if (delay > 80 || (error != ERROR_SHARING_VIOLATION && error != ERROR_ACCESS_DENIED &&
+                error != ERROR_LOCK_VIOLATION))
+            break;
+        Sleep(delay);
+    }
+    throw std::system_error(static_cast<int>(error), std::system_category(),
+        "Cannot publish optimization checkpoint");
 #else
     std::filesystem::rename(temporary, target);
 #endif
@@ -853,10 +864,10 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 repairSkips = state.at("repair_skips");
             }
         }
-        if (longSearch->expandingHybrid || progressive) {
+        if (state.contains("history")) {
             for (const auto& key : state.at("history"))
                 history.remember(key.get<std::string>());
-            generationDuplicates = state.at("generation_duplicates");
+            generationDuplicates = state.value("generation_duplicates", size_t{0});
         }
         if (construction.totalCost > budget)
             throw std::runtime_error("Checkpoint exceeds construction budget.");
@@ -962,10 +973,6 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         }
     };
     auto explore = [&] {
-        const bool exactHistory = longSearch->expandingHybrid || progressive;
-        // A bounded recent set suppresses repeated replays without retaining plans.
-        std::unordered_set<size_t> recent;
-        std::deque<size_t> order;
         const std::vector<Mission> noAid;
         const InventoryPlanningInput input{data.inventory, data.aidDemands, noAid};
         std::vector<int> projects;
@@ -1282,7 +1289,7 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                     route.time += (random() % 8) * .125;
                 }
                 std::string generationKey;
-                if (exactHistory) {
+                {
                     generationKey = "ordering:";
                     appendKey(generationKey, route);
                     for (const auto& job : candidates)
@@ -1303,31 +1310,12 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 if (!generationKey.empty())
                     history.remember(std::move(generationKey));
             }
-            size_t signature = 0;
-            if (!exactHistory) {
-                auto sortedProjects = construction.selectedInfrastructureIds;
-                std::sort(sortedProjects.begin(), sortedProjects.end());
-                auto bookings = bookingRows(schedule);
-                if (longSearch->neighborhoods)
-                    for (auto& row : bookings)
-                        row.erase(row.begin() + 7);
-                signature = std::hash<std::string>{}(
-                    Json::array({bookings, sortedProjects, missionRows(jobs), construction.startDays}).dump());
-            }
-            auto key = exactHistory ? planKey(schedule, construction, jobs) : std::string{};
-            if (exactHistory ? !history.contains(key) : recent.insert(signature).second) {
-                if (!exactHistory) {
-                    order.push_back(signature);
-                    if (order.size() > 16384) {
-                        recent.erase(order.front());
-                        order.pop_front();
-                    }
-                }
+            auto key = planKey(schedule, construction, jobs);
+            if (!history.contains(key)) {
                 const auto before = result.trace.size();
                 CivilizationMetrics metrics{};
                 const bool valid = replay(schedule, construction, jobs, &metrics);
-                if (exactHistory)
-                    history.remember(std::move(key));
+                history.remember(std::move(key));
                 ++evaluated;
                 if (valid)
                     ++feasible;
@@ -1522,8 +1510,26 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         const std::vector<Mission> noAid;
         const InventoryPlanningInput initialInventory{data.inventory, data.aidDemands, noAid};
         const double available = std::max(0.0, clock.remaining() - clock.reserve());
-        const double initialDeadline = clock.elapsed() + available * .65;
+        const bool earlyAid = progressive && coordinatedAllocator && data.missions.size() >= 5000
+            && std::isfinite(available);
+        const double initialDeadline = clock.elapsed() + available * (earlyAid ? .30 : .65);
         const double constructionDeadline = clock.elapsed() + available * .82;
+        if (longSearch && longSearch->reconstructChains && data.missions.size() >= 5000 && available > 0) {
+            clock.stage("direct-seed");
+            try {
+                PlanningBudget::PhaseLimit limit(clock, clock.elapsed() + available * .10);
+                const auto direct = MissionScheduler::schedule(data.missions, data.ships, data.graph,
+                    weights, false, {}, &initialInventory, true, {}, nullptr, false, sharedRoutes, true);
+                if (!direct.scheduled.empty())
+                    replay(direct, {}, data.missions);
+            } catch (const PlanningBudget::Interrupted&) {
+                if (*clock.reason())
+                    throw;
+            }
+            clock.stage("initial-scheduling");
+        }
+        const bool extendDirectSeed = longSearch && longSearch->reconstructChains &&
+            data.missions.size() >= 50000 && !result.plan.schedule.scheduled.empty();
         size_t lastValidatedPrefix = 0;
         {
         PlanningBudget::PhaseLimit limit(clock, progressive ? initialDeadline : 0);
@@ -1533,7 +1539,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 replay(partial, {}, data.missions);
                 lastValidatedPrefix = partial.scheduled.size();
                 clock.stage("initial-scheduling");
-            }, profileInitial ? &result.initialProfile : nullptr, false, sharedRoutes);
+            }, profileInitial ? &result.initialProfile : nullptr, false, sharedRoutes, false,
+            extendDirectSeed ? &result.plan.schedule : nullptr);
         }
         if (prefix.interrupted && (!progressive || *clock.reason()))
             throw PlanningBudget::Interrupted{};
@@ -1552,6 +1559,57 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         }
         initialEnd = clock.elapsed();
 
+        const auto coordinateIncumbent = [&](double searchDeadline = 0) {
+            if (!coordinatedAllocator || !result.forecast)
+                return;
+            clock.stage("aid-coordination");
+            ValidationTimer timer{&aidSeconds};
+            auto candidate = result.plan;
+            auto known = knownProductionChanges;
+            const auto builds = constructionEvents(data.projects, candidate.construction);
+            known.insert(known.end(), builds.begin(), builds.end());
+            SimulationResult aidForecast;
+            auto coordination = coordinateAid(candidate, result.jobs, data.inventory, data.aidDemands,
+                data.ships, data.graph, objective, known, horizon,
+                LogisticsPlanner::firstAvailableMissionId(result.jobs, data.events), indexedAid,
+                AidRoutingOptions{reverseBounds, {}, [&, searchDeadline] {
+                    return searchDeadline > 0 && clock.elapsed() >= searchDeadline;
+                }}, progressive ? &aidForecast : nullptr);
+            if (coordination.retained) {
+                auto augmented = result.jobs;
+                augmented.insert(augmented.end(), coordination.missions.begin(), coordination.missions.end());
+                const auto before = result.trace.size();
+                if (!progressive) {
+                    replay(candidate.schedule, candidate.construction, augmented);
+                } else if (!aidForecast.rerouted && intact(candidate.schedule, augmented, aidForecast) &&
+                    (!longSearch->neighborhoods || std::all_of(candidate.schedule.scheduled.begin(),
+                        candidate.schedule.scheduled.end(), [&](const auto& leg) {
+                            return std::abs(aidForecast.deliveries.at(leg.missionId).arrival - leg.arrivalTime) <= 1e-8;
+                        }))) {
+                    ++result.evaluated;
+                    publish(candidate.schedule, candidate.construction, std::move(aidForecast), augmented,
+                        &candidate.forecastMetrics);
+                }
+                if (result.trace.size() != before)
+                    result.coordinated = std::move(coordination);
+            }
+        };
+        if (earlyAid) {
+            // Protect critical supply work from the general construction portfolio.
+            // Reuse any unused time in the downstream portfolio and search.
+            PlanningBudget::PhaseLimit limit(clock, constructionDeadline);
+            try {
+                const double aidWindow = std::max(0.0, constructionDeadline - clock.elapsed());
+                const double validationReserve = std::min(aidWindow * .45,
+                    std::max(aidWindow * .15, result.validationSeconds));
+                coordinateIncumbent(constructionDeadline - validationReserve);
+            } catch (const PlanningBudget::Interrupted&) {
+                if (*clock.reason())
+                    throw;
+                constructionDeferred = true;
+            }
+        }
+
         try {
         PlanningBudget::PhaseLimit limit(clock, progressive ? constructionDeadline : 0);
         std::vector<Mission> jobs = data.missions;
@@ -1563,7 +1621,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
             jobs.insert(jobs.end(), aid.begin(), aid.end());
         }
         if (aid.empty())
-            initial = prefix;
+            initial = !earlyAid && longSearch && longSearch->reconstructChains && result.plan.schedule.missionsScheduled >
+                prefix.missionsScheduled ? result.plan.schedule : prefix;
         else {
             clock.stage("scheduling-with-aid");
             const InventoryPlanningInput input{data.inventory, data.aidDemands, aid};
@@ -1588,37 +1647,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
             longSearch && longSearch->expandingHybrid && result.initialProfile.pruneRoutes,
             sharedRoutes, progressive ? &candidateProfile : nullptr);
 
-        if (coordinatedAllocator && result.forecast) {
-            clock.stage("aid-coordination");
-            ValidationTimer timer{&aidSeconds};
-            auto candidate = result.plan;
-            auto known = knownProductionChanges;
-            const auto builds = constructionEvents(data.projects, candidate.construction);
-            known.insert(known.end(), builds.begin(), builds.end());
-            SimulationResult aidForecast;
-            auto coordination = coordinateAid(candidate, result.jobs, data.inventory, data.aidDemands,
-                data.ships, data.graph, objective, known, horizon,
-                LogisticsPlanner::firstAvailableMissionId(result.jobs, data.events), indexedAid,
-                AidRoutingOptions{reverseBounds, {}}, progressive ? &aidForecast : nullptr);
-            if (coordination.retained) {
-                auto augmented = result.jobs;
-                augmented.insert(augmented.end(), coordination.missions.begin(), coordination.missions.end());
-                const auto before = result.trace.size();
-                if (!progressive) {
-                    replay(candidate.schedule, candidate.construction, augmented);
-                } else if (!aidForecast.rerouted && intact(candidate.schedule, augmented, aidForecast) &&
-                    (!longSearch->neighborhoods || std::all_of(candidate.schedule.scheduled.begin(),
-                        candidate.schedule.scheduled.end(), [&](const auto& leg) {
-                            return std::abs(aidForecast.deliveries.at(leg.missionId).arrival - leg.arrivalTime) <= 1e-8;
-                        }))) {
-                    ++result.evaluated;
-                    publish(candidate.schedule, candidate.construction, std::move(aidForecast), augmented,
-                        &candidate.forecastMetrics);
-                }
-                if (result.trace.size() != before)
-                    result.coordinated = std::move(coordination);
-            }
-        }
+        if (!earlyAid)
+            coordinateIncumbent();
         } catch (const PlanningBudget::Interrupted&) {
             if (!progressive || *clock.reason())
                 throw;
@@ -1628,6 +1658,48 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         if (longSearch && result.forecast && !longSearch->replayOnly) {
             clock.stage("long-search");
             searchStart = clock.elapsed();
+            // The incumbent has already passed nominal replay. Share its
+            // identity with all subsequent candidate generators.
+            history.remember(planKey(result.plan.schedule, result.plan.construction, result.jobs));
+            if (longSearch->reconstructChains && !longSearch->resume) {
+                const auto seed = result.plan.schedule;
+                const auto jobs = result.jobs;
+                const auto build = result.plan.construction;
+                std::unordered_set<int> externalIds;
+                if (data.missions.size() < 5000)
+                    for (const auto& mission : data.missions)
+                        externalIds.insert(mission.id);
+                const double allowance = std::max(0.0, clock.remaining() - clock.reserve());
+                PlanningBudget::PhaseLimit limit(clock, clock.elapsed() + .20 * allowance);
+                try {
+                    PlanImprover::reconstructChains(seed, jobs, data.ships, data.graph, data.inventory,
+                        weights, std::min<size_t>(4096, jobs.size() * 8), [&](const SchedulingResult& candidate) {
+                            if (!externalIds.empty()) {
+                                std::unordered_set<int> assigned;
+                                for (const auto& leg : candidate.scheduled)
+                                    assigned.insert(leg.missionId);
+                                if (std::any_of(result.plan.schedule.scheduled.begin(), result.plan.schedule.scheduled.end(),
+                                        [&](const auto& leg) {
+                                            return externalIds.contains(leg.missionId) && !assigned.contains(leg.missionId);
+                                        }))
+                                    return;
+                            }
+                            auto key = planKey(candidate, build, jobs);
+                            if (history.contains(key)) {
+                                ++duplicates;
+                                return;
+                            }
+                            const auto before = result.accepted;
+                            const bool valid = replay(candidate, build, jobs);
+                            history.remember(std::move(key));
+                            if (result.accepted != before)
+                                report("chain-reconstructed", true);
+                        });
+                } catch (const PlanningBudget::Interrupted&) {
+                    if (*clock.reason())
+                        throw;
+                }
+            }
             if (longSearch->exactHybrid)
                 exactHybrid();
             else

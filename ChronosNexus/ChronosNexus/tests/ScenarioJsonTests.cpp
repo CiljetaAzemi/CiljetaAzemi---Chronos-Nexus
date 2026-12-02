@@ -56,6 +56,12 @@ void testScenarioJson() {
         !result.at("simulation").at("missions").at(0).contains("arrival"),
         "Export mixed forecast and realized outcomes");
     const auto& repair = result.at("simulation").at("replanning_decisions").at(0);
+    const auto& performance = result.at("performance");
+    require(performance.at("plan_candidate_evaluations").get<int>() > 0 &&
+        performance.at("routing_state_expansions_retained_schedule_and_simulation").get<long long>() >= 0 &&
+        performance.at("route_extension_pruned_percent_retained_schedule").is_null() &&
+        performance.at("route_extensions_examined_retained_schedule") == 0,
+        "Scenario telemetry must distinguish counted states from an inapplicable pruning ratio.");
     require(repair.at("reason") == "blocked_route" && repair.at("previous").at("route_ids") == Json::array({10}) &&
         repair.at("replacement").is_null() && repair.at("recovered") == false,
         "Export must retain the invalidated assignment and unsuccessful recovery.");

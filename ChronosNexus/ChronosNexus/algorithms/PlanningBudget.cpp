@@ -11,6 +11,10 @@
 #endif
 #include <windows.h>
 #include <psapi.h>
+#elif defined(__linux__)
+#include <cstdio>
+#include <sys/resource.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -20,6 +24,19 @@ std::pair<std::size_t, std::size_t> workingSet() {
     memory.cb = sizeof(memory);
     if (GetProcessMemoryInfo(GetCurrentProcess(), &memory, sizeof(memory)))
         return {memory.WorkingSetSize, memory.PeakWorkingSetSize};
+#elif defined(__linux__)
+    std::size_t pages = 0;
+    if (auto* file = std::fopen("/proc/self/statm", "r")) {
+        if (std::fscanf(file, "%*s %zu", &pages) != 1)
+            pages = 0;
+        std::fclose(file);
+    }
+    const auto pageSize = sysconf(_SC_PAGESIZE);
+    const auto resident = pageSize > 0 ? pages * static_cast<std::size_t>(pageSize) : 0;
+    rusage usage{};
+    const auto peak = getrusage(RUSAGE_SELF, &usage) == 0 ?
+        static_cast<std::size_t>(usage.ru_maxrss) * 1024 : 0;
+    return {resident, std::max(resident, peak)};
 #endif
     return {};
 }
@@ -94,4 +111,6 @@ void PlanningBudget::check() {
         }
         throw Interrupted{};
     }
+    if (phaseDeadline > 0 && std::chrono::duration<double>(now - started).count() >= phaseDeadline)
+        throw Interrupted{};
 }

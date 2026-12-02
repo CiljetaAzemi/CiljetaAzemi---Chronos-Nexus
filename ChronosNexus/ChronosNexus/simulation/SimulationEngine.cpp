@@ -295,9 +295,11 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                 relevant.insert(key);
         auto inventory = inventoryFor(relevant);
         std::unordered_set<int> shipLocations;
+        double maxSpeed = 0;
         for (const auto& [id, ship] : ships) {
             if (disabled.contains(id))
                 continue;
+            maxSpeed = std::max(maxSpeed, ship.speed);
             if (const auto flight = inFlight.find(id); flight != inFlight.end())
                 shipLocations.insert(missionById.at(entries[flight->second.entry].missionId)->destination);
             else
@@ -305,6 +307,10 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
         }
         for (const auto index : pending)
             shipLocations.insert(missionById.at(entries[index].missionId)->destination);
+        std::map<ResourceType, std::vector<int>> donorLocations;
+        for (const auto& source : relevant)
+            if (shipLocations.contains(source.first))
+                donorLocations[source.second].push_back(source.first);
         const double remaining = minimumHorizon - now;
         auto forecast = [&](const Key& key) {
             const auto row = inventory.project(key.first, key.second, remaining);
@@ -341,6 +347,8 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
         });
         for (const auto& riskRow : risk) {
             PlanningBudget::checkpoint();
+            if (aidRouting.stopAllocation && aidRouting.stopAllocation())
+                break;
             const Key key{riskRow.location, riskRow.resource};
             const auto before = forecast(key);
             if (!needsSupply(before))
@@ -369,13 +377,16 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                     if (surplus > 0 && !supply.depletion)
                         donors.emplace(surplus, location);
                 };
-                for (const auto& source : relevant)
-                    if (source.first != key.first && source.second == key.second)
-                        addDonor(source.first);
+                if (const auto sources = donorLocations.find(key.second); sources != donorLocations.end())
+                    for (int location : sources->second)
+                        if (location != key.first)
+                            addDonor(location);
                 const auto started = std::chrono::steady_clock::now();
                 const double storage = balances.at(key.first).at(key.second).storage;
                 while (!donors.empty() && (needsSupply(residual) || residual.endingShortage > 0)) {
                     PlanningBudget::checkpoint();
+                    if (aidRouting.stopAllocation && aidRouting.stopAllocation())
+                        break;
                     const auto [surplus, donor] = donors.top();
                     donors.pop();
                     while (nextPreventiveId < std::numeric_limits<int>::max() &&
@@ -413,7 +424,10 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                                 const auto start = std::chrono::steady_clock::now();
                                 if (!reverseAidGraph)
                                     reverseAidGraph.emplace(active().reversed());
-                                timeBounds.emplace(Dijkstra::reverseTimeBounds(*reverseAidGraph, key.first));
+                                const double slack = std::nextafter(deadline, std::numeric_limits<double>::infinity()) - now;
+                                const double limit = std::nextafter(slack * maxSpeed,
+                                    std::numeric_limits<double>::infinity());
+                                timeBounds.emplace(Dijkstra::reverseTimeBounds(*reverseAidGraph, key.first, limit));
                                 ++result.allocationWork.boundTrees;
                                 result.allocationWork.boundNodes += timeBounds->nodes;
                                 result.allocationWork.boundEdges += timeBounds->edges;
@@ -479,7 +493,10 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                     Event cause = trigger;
                     cause.affectedObjectId = key.first;
                     applyRepair(cause, Decision::Reason::PreventiveSupply, job, {}, std::move(replacement));
-                    shipLocations.insert(key.first);
+                    if (shipLocations.insert(key.first).second)
+                        for (auto type : types)
+                            if (relevant.contains({key.first, type}))
+                                donorLocations[type].push_back(key.first);
                     // Only this supplier's surplus changed. It may have another ship
                     // or a later slot, so rank it again against all remaining suppliers.
                     addDonor(donor);

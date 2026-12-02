@@ -139,6 +139,8 @@ int runBenchmark(int argc, char* argv[]) {
             profileInitial = 2;
         else if (option == "--progressive-initial")
             search.progressive = true;
+        else if (option == "--reconstruct-chains")
+            search.reconstructChains = true;
         else if (option == "--trace-candidates")
             traceCandidates = true;
         else if (option == "--experimental-allocator")
@@ -191,6 +193,8 @@ int runBenchmark(int argc, char* argv[]) {
         throw std::invalid_argument("Long search requires phase3, a time budget, and a checkpoint for resume.");
     if (search.progressive && (!longSearch || search.exactHybrid))
         throw std::invalid_argument("Progressive construction requires a non-exact long-search mode.");
+    if (search.reconstructChains && (!longSearch || search.exactHybrid))
+        throw std::invalid_argument("Chain reconstruction requires a non-exact long-search mode.");
     if (longSearch && !search.checkpoint.empty() && !search.progress.empty() &&
         std::filesystem::absolute(search.checkpoint).lexically_normal() ==
         std::filesystem::absolute(search.progress).lexically_normal())
@@ -214,6 +218,8 @@ int runBenchmark(int argc, char* argv[]) {
             identity << ",expanding-master-v3";
         if (search.progressive)
             identity << ",progressive-v1," << limits.memoryMiB;
+        if (search.reconstructChains)
+            identity << ",chain-reconstruction-v7";
         if (search.coordinatedSearch)
             identity << ",coordinated-v2";
         if (welfarePriority)
@@ -325,6 +331,12 @@ int runBenchmark(int argc, char* argv[]) {
             }
             const auto a = old.evaluate(actual, result.plan.construction);
             const auto b = next.evaluate(actual, result.plan.construction);
+            const auto originalCompleted = std::count_if(data.missions.begin(), data.missions.end(),
+                [&](const Mission& mission) {
+                    const auto status = actual.missionStatuses.find(mission.id);
+                    return status != actual.missionStatuses.end() && status->second == MissionStatus::Completed;
+                });
+            std::cout << "ORIGINAL_OUTCOME," << originalCompleted << ',' << data.missions.size() << '\n';
             std::cout << "ANYTIME_OUTCOME," << a.score << ',' << b.score << ',' << actual.completed << ','
                       << actual.failed << ',' << (expandedObjective ? b.service : a.service) << ','
                       << a.criticalEndingShortage << ',' << actual.remainingShortage << ',' << actual.stockoutAmount
@@ -340,6 +352,9 @@ int runBenchmark(int argc, char* argv[]) {
         }
         const auto elapsed = clock.elapsed();
         const auto& work = result.plan.schedule;
+        if (!trace || !result.simulation)
+            benchmark::reportSearchCoverage(work, work.nodesExplored +
+                (result.simulation ? result.simulation->nodesExplored : 0));
         std::cout << "ANYTIME_WORK," << work.nodesExplored << ',' << work.candidates << ','
                   << work.searchArcs << ',' << work.prunedArcs << ',' << work.routeCacheHits << '\n';
         std::cout << "ANYTIME," << result.forecast.has_value() << ',' << result.planningComplete << ','

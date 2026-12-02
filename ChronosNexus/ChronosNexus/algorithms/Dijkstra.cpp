@@ -161,12 +161,13 @@ PathResult Dijkstra::findNearest(const GalaxyGraph& graph, int start,
     return result;
 }
 
-TravelTimeBounds Dijkstra::reverseTimeBounds(const GalaxyGraph& reversed, int receiver) {
+TravelTimeBounds Dijkstra::reverseTimeBounds(const GalaxyGraph& reversed, int receiver, double maxTravelTime) {
     TravelTimeBounds result;
     if (!reversed.hasLocation(receiver))
         return result;
     using Item = std::pair<double, int>;
     std::priority_queue<Item, std::vector<Item>, std::greater<Item>> queue;
+    const double margin = std::min(1.0, reversed.locationCount() * std::numeric_limits<double>::epsilon());
     result.time.emplace(receiver, 0);
     queue.emplace(0, receiver);
     while (!queue.empty()) {
@@ -183,6 +184,8 @@ TravelTimeBounds Dijkstra::reverseTimeBounds(const GalaxyGraph& reversed, int re
             if (!usable(edge, 0))
                 continue;
             const double next = std::max(distance, std::nextafter(distance + edge.maximumTime(), 0.0));
+            if (std::nextafter(next * (1 - margin), 0.0) > maxTravelTime)
+                continue;
             const auto known = result.time.find(edge.to);
             if (known == result.time.end() || next < known->second) {
                 result.time[edge.to] = next;
@@ -191,7 +194,6 @@ TravelTimeBounds Dijkstra::reverseTimeBounds(const GalaxyGraph& reversed, int re
         }
     }
     // Weighted paths are simple and their forward sums can round down.
-    const double margin = std::min(1.0, reversed.locationCount() * std::numeric_limits<double>::epsilon());
     for (auto& [location, time] : result.time)
         time = std::nextafter(time * (1 - margin), 0.0);
     return result;

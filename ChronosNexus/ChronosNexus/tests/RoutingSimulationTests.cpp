@@ -52,6 +52,9 @@ void testRouteUncertainty() {
     blocked.isAvailable = false;
     multiLeg.addRoute(blocked);
     const auto bounds = Dijkstra::reverseTimeBounds(multiLeg.reversed(), 3);
+    const auto clipped = Dijkstra::reverseTimeBounds(multiLeg.reversed(), 3, 0);
+    require(clipped.time.contains(3) && !clipped.time.contains(1) &&
+        clipped.nodes < bounds.nodes, "A deadline-bounded reverse search must exclude strictly late paths.");
     require(bounds.time.at(1) <= 9 && bounds.time.at(1) > 8.99 &&
         bounds.time.at(4) <= 3 && bounds.time.at(4) > 2.99 &&
         !Dijkstra::reverseTimeBounds(multiLeg.reversed(), 1).time.contains(3),

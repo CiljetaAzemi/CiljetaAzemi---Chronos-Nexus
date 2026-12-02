@@ -1,4 +1,5 @@
 #pragma once
+#include <limits>
 
 #include <vector>
 #include <functional>
@@ -57,7 +58,8 @@ public:
 
 class Dijkstra {
 public:
-    static TravelTimeBounds reverseTimeBounds(const GalaxyGraph& reversed, int receiver);
+    static TravelTimeBounds reverseTimeBounds(const GalaxyGraph& reversed, int receiver,
+        double maxTravelTime = std::numeric_limits<double>::infinity());
     static bool usable(const Route& edge, double cargo);
     static double edgeCost(const Route& edge, const RouteWeights& weights);
     static PathResult findShortestPath(
