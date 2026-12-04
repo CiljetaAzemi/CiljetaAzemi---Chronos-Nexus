@@ -12,6 +12,8 @@
 #include "../algorithms/MissionScheduler.h"
 
 struct SimulationResult {
+    size_t repositioningCompleted = 0;
+    size_t repositioningFailed = 0;
     int completed = 0;
     int failed = 0;
     int scheduled = 0;

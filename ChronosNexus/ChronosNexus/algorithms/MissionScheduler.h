@@ -35,8 +35,19 @@ struct ScheduledMission {
     FlightEstimate estimate;
 };
 
+struct RepositioningFlight {
+    int spacecraftId;
+    int origin;
+    int destination;
+    double departureTime;
+    double arrivalDeadline;
+    std::vector<int> routeIds;
+    RouteWeights weights;
+};
+
 struct SchedulingResult {
     std::vector<ScheduledMission> scheduled;
+    std::vector<RepositioningFlight> repositioning;
     std::vector<int> rejectedMissionIds;
     int missionsScheduled = 0;
     long long nodesExplored = 0;

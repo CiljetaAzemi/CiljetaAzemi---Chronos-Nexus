@@ -318,7 +318,13 @@ void writeResult(Input input, std::ostream& destination, PlanningBudget* clock) 
         {"civilization", input.expandedObjective ? nominalExpanded : nominalLegacy},
         {"civilization_legacy", nominalLegacy}, {"civilization_expanded", nominalExpanded}
     };
+    Json repositioning = Json::array();
+    for (const auto& flight : schedule.repositioning)
+        repositioning.push_back({{"spacecraft_id", flight.spacecraftId}, {"origin", flight.origin},
+            {"destination", flight.destination}, {"departure", flight.departureTime},
+            {"arrival_deadline", flight.arrivalDeadline}, {"route_ids", flight.routeIds}});
     const Json planned{
+        {"repositioning", repositioning},
         {"assignments", assignments}, {"rejected_mission_ids", schedule.rejectedMissionIds},
         {"recovered_mission_ids", schedule.recoveredMissionIds}, {"allocation_proposals", proposals},
         {"infrastructure", {{"budget", input.budget}, {"cost", construction.totalCost},
@@ -326,6 +332,8 @@ void writeResult(Input input, std::ostream& destination, PlanningBudget* clock) 
         {"forecast", nominal}
     };
     const Json simulation{
+        {"repositioning_completed", actual.repositioningCompleted},
+        {"repositioning_failed", actual.repositioningFailed},
         {"completed", actual.completed}, {"failed", actual.failed}, {"scheduled", actual.scheduled},
         {"inventory_failures", actual.inventoryFailures}, {"events_processed", actual.eventsProcessed},
         {"unsupported_events", actual.unsupportedEvents}, {"rerouted", actual.rerouted}, {"replans", actual.replans},

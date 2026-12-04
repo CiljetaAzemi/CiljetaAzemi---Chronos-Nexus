@@ -16,7 +16,7 @@
 #include <unordered_set>
 
 namespace {
-enum class ActionType { Event, Forecast, Arrival, Departure };
+enum class ActionType { Event, Forecast, Arrival, RepositionArrival, RepositionDeparture, Departure };
 
 struct Action {
     double time;
@@ -97,12 +97,22 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
     std::unordered_set<int> disabled;
     struct Flight { size_t entry; double arrival; FlightEstimate estimate; };
     std::unordered_map<int, Flight> inFlight;
+    std::unordered_map<int, int> emptyDestinations;
     auto entries = schedule.scheduled;
     std::set<size_t> pending;
     std::priority_queue<Action, std::vector<Action>, Later> queue;
     for (size_t i = 0; i < events.size(); ++i)
         if (std::isfinite(events[i].eventTime) && events[i].eventTime >= 0)
             queue.push({events[i].eventTime, ActionType::Event, i});
+    for (size_t i = 0; i < schedule.repositioning.size(); ++i) {
+        const auto& flight = schedule.repositioning[i];
+        if (!ships.contains(flight.spacecraftId) || flight.origin == flight.destination ||
+            !std::isfinite(flight.departureTime) || !std::isfinite(flight.arrivalDeadline) ||
+            flight.departureTime < 0 || flight.arrivalDeadline <= flight.departureTime ||
+            flight.routeIds.empty())
+            throw std::invalid_argument("Invalid repositioning flight.");
+        queue.push({flight.departureTime, ActionType::RepositionDeparture, i});
+    }
     for (size_t i = 0; i < schedule.scheduled.size(); ++i) {
         const auto& entry = schedule.scheduled[i];
         if (!missionById.contains(entry.missionId) ||
@@ -194,6 +204,8 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             auto state = current;
             if (const auto flight = inFlight.find(id); flight != inFlight.end())
                 state.currentLocation = missionById.at(entries[flight->second.entry].missionId)->destination;
+            else if (const auto flight = emptyDestinations.find(id); flight != emptyDestinations.end())
+                state.currentLocation = flight->second;
             byShip.emplace(id, plans.size());
             plans.push_back({std::move(state), {}});
         }
@@ -302,6 +314,8 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             maxSpeed = std::max(maxSpeed, ship.speed);
             if (const auto flight = inFlight.find(id); flight != inFlight.end())
                 shipLocations.insert(missionById.at(entries[flight->second.entry].missionId)->destination);
+            else if (const auto flight = emptyDestinations.find(id); flight != emptyDestinations.end())
+                shipLocations.insert(flight->second);
             else
                 shipLocations.insert(ship.currentLocation);
         }
@@ -312,6 +326,9 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             if (shipLocations.contains(source.first))
                 donorLocations[source.second].push_back(source.first);
         const double remaining = minimumHorizon - now;
+        // A forecast batch owns its reservation ledger. Accepted shipments
+        // change only their source and destination accounts in this ledger.
+        std::map<Key, double> donorSurplus;
         auto forecast = [&](const Key& key) {
             const auto row = inventory.project(key.first, key.second, remaining);
             return SimulationResult::ShortageForecast{key.first, key.second, now,
@@ -372,10 +389,14 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                 auto addDonor = [&](int location) {
                     if (!shipLocations.contains(location))
                         return;
-                    const auto supply = inventory.project(location, key.second, remaining);
-                    const double surplus = supply.stock - balances.at(location).at(key.second).target;
-                    if (surplus > 0 && !supply.depletion)
-                        donors.emplace(surplus, location);
+                    const auto [cached, inserted] = donorSurplus.try_emplace({location, key.second}, 0);
+                    if (inserted) {
+                        const auto supply = inventory.project(location, key.second, remaining);
+                        if (!supply.depletion)
+                            cached->second = supply.stock - balances.at(location).at(key.second).target;
+                    }
+                    if (cached->second > 0)
+                        donors.emplace(cached->second, location);
                 };
                 if (const auto sources = donorLocations.find(key.second); sources != donorLocations.end())
                     for (int location : sources->second)
@@ -473,6 +494,8 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                     result.missionStatuses.emplace(job.id, MissionStatus::Pending);
                     inventory.adjust(job.origin, job.destination, job.cargoType,
                         replacement->departureTime - now, replacement->arrivalTime - now, job.cargoAmount);
+                    donorSurplus.erase({job.origin, job.cargoType});
+                    donorSurplus.erase(key);
                     const auto after = forecast(key);
                     if (allocationNetwork && indexedAid) {
                         const auto ordinal = shipOrdinal.at(replacement->spacecraftId);
@@ -821,6 +844,63 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             continue;
         }
 
+        if (action.type == ActionType::RepositionArrival || action.type == ActionType::RepositionDeparture) {
+            const auto& flight = schedule.repositioning[action.index];
+            auto& ship = ships.at(flight.spacecraftId);
+            if (action.type == ActionType::RepositionArrival) {
+                emptyDestinations.erase(ship.id);
+                if (disabled.contains(ship.id)) {
+                    ++result.repositioningFailed;
+                    continue;
+                }
+                ship.currentLocation = flight.destination;
+                ship.availableAt = now;
+                ++result.repositioningCompleted;
+                continue;
+            }
+            if (disabled.contains(ship.id) || ship.currentLocation != flight.origin ||
+                ship.availableAt > now || inFlight.contains(ship.id) || emptyDestinations.contains(ship.id) ||
+                !std::isfinite(ship.speed) || ship.speed <= 0) {
+                ++result.repositioningFailed;
+                continue;
+            }
+            RouteMetrics metrics;
+            const auto feasible = [&] {
+                const double arrival = now + metrics.time / ship.speed;
+                return metrics.fuel <= ship.currentFuel && arrival > now && arrival <= flight.arrivalDeadline;
+            };
+            if (!Dijkstra::measure(active(), flight.routeIds, flight.origin, flight.destination, 0, metrics) ||
+                !feasible()) {
+                const auto started = std::chrono::steady_clock::now();
+                ++result.replans;
+                bool found = false;
+                for (const auto& weight : {flight.weights, RouteWeights{0, 1, 0}, RouteWeights{0, 0, 1}}) {
+                    auto route = Dijkstra::findShortestPath(active(), flight.origin, flight.destination, weight, 0);
+                    result.nodesExplored += route.nodesExplored;
+                    metrics = route.metrics;
+                    if (route.found && feasible()) {
+                        found = true;
+                        ++result.rerouted;
+                        break;
+                    }
+                }
+                result.replanSeconds += std::chrono::duration<double>(
+                    std::chrono::steady_clock::now() - started).count();
+                if (!found) {
+                    ++result.repositioningFailed;
+                    continue;
+                }
+            }
+            ship.currentFuel -= metrics.fuel;
+            ship.availableAt = now + metrics.time / ship.speed;
+            emptyDestinations.emplace(ship.id, flight.destination);
+            result.distance += metrics.distance;
+            result.fuel += metrics.fuel;
+            result.risk += metrics.risk;
+            result.transportationCost += metrics.distance * ship.operatingCost;
+            queue.push({ship.availableAt, ActionType::RepositionArrival, action.index});
+            continue;
+        }
         const auto& entry = entries[action.index];
         const auto& mission = *missionById.at(entry.missionId);
         auto& status = result.missionStatuses.at(mission.id);

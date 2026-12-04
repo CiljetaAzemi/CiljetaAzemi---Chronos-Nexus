@@ -44,6 +44,8 @@ def run(args):
     output.mkdir(parents=True)
     configuration = {"size": args.size, "settings": CONFIGS[args.size],
                      "memory_mib": 1024, "reserve_ms": 3000}
+    if getattr(args, "reconstruct_chains", False):
+        configuration["reconstruct_chains"] = True
     if resume:
         saved = json.loads((resume / "configuration.json").read_text())
         if saved != json.loads(json.dumps(configuration)):
@@ -95,6 +97,8 @@ def run(args):
                f"--time-budget-ms={args.seconds * 1000}"]
     if args.size != "small":
         command.append("--progressive-initial")
+    if configuration.get("reconstruct_chains"):
+        command.append("--reconstruct-chains")
     if resume:
         command.append("--resume-search")
     write_json(output / "invocation.json", {"command": command, "resumed": bool(resume)})
@@ -206,6 +210,7 @@ if __name__ == "__main__":
     parser.add_argument("--size", required=True, choices=CONFIGS)
     parser.add_argument("--seconds", required=True, type=int)
     parser.add_argument("--resume-from")
+    parser.add_argument("--reconstruct-chains", action="store_true")
     args = parser.parse_args()
     if not 5 <= args.seconds <= 28800:
         parser.error("Each segment must be between 5 and 28,800 seconds.")

@@ -31,6 +31,34 @@
 namespace {
 using Json = nlohmann::json;
 
+constexpr bool recoveryTurn(bool reconstruct, size_t missions, size_t stagnant, size_t iteration) {
+    return reconstruct && missions < 5000 && stagnant >= 64 + missions && iteration % 64 == 0;
+}
+
+static_assert(recoveryTurn(true, 50, 114, 128));
+static_assert(!recoveryTurn(true, 50, 113, 128));
+static_assert(!recoveryTurn(true, 50, 114, 127));
+static_assert(!recoveryTurn(true, 5000, 6000, 128));
+
+Json repositioningRows(const SchedulingResult& schedule) {
+    auto rows = Json::array();
+    for (const auto& flight : schedule.repositioning) {
+        const auto& w = flight.weights;
+        rows.push_back(Json::array({flight.spacecraftId, flight.origin, flight.destination,
+            flight.departureTime, flight.arrivalDeadline, flight.routeIds,
+            {w.distance, w.fuel, w.time, w.risk, w.reliability}}));
+    }
+    return rows;
+}
+
+void readRepositioning(const Json& rows, SchedulingResult& schedule) {
+    for (const auto& row : rows) {
+        const auto& w = row.at(6);
+        schedule.repositioning.push_back({row.at(0), row.at(1), row.at(2), row.at(3),
+            row.at(4), row.at(5), {w.at(0), w.at(1), w.at(2), w.at(3), w.at(4)}});
+    }
+}
+
 // Exact equality is checked after hashing. Keep only a bounded suffix and
 // preserve its order so a resumed search evicts the same entries.
 class CandidateHistory {
@@ -554,7 +582,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         const auto revised = withOrigins(jobs, schedule);
         auto forecast = SimulationEngine::run(data.graph, data.inventory, revised, data.ships, schedule,
             events, {}, false, horizon);
-        const bool valid = intact(schedule, revised, forecast) && (!longSearch || !forecast.rerouted) &&
+        const bool valid = !forecast.repositioningFailed && intact(schedule, revised, forecast) &&
+            (!longSearch || !forecast.rerouted) &&
             (!longSearch || !longSearch->neighborhoods ||
                 std::all_of(schedule.scheduled.begin(), schedule.scheduled.end(), [&](const auto& leg) {
                     const auto delivery = forecast.deliveries.find(leg.missionId);
@@ -582,6 +611,7 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
     size_t evicted = 0, admitted = 0, masterDuplicates = 0, generationDuplicates = 0;
     size_t stagnant = 0, escapes = 0, downhill = 0;
     size_t repairCursor = 0, repairMoves = 0, repairSkips = 0;
+    std::string lastBoundedSweep;
     Json exploration;
     size_t generated = 0, repeated = 0, capacityRejected = 0, compatibilityRejected = 0, throttled = 0;
     const auto columnKey = [](int ship, const auto& chain, const auto& jobs) {
@@ -611,6 +641,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         // Preserve booking order and route weights. Event ordering and repairs
         // can matter even when two bookings have identical nominal routes.
         std::string key("plan:");
+        if (!schedule.repositioning.empty())
+            key += repositioningRows(schedule).dump();
         appendKey(key, schedule.scheduled.size(), build.selectedInfrastructureIds.size(), jobs.size(), starts.size());
         for (const auto& leg : schedule.scheduled)
             appendKey(key, leg);
@@ -696,6 +728,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
             byId.emplace(job.id, &job);
         for (const auto& leg : schedule.scheduled)
             chains[leg.spacecraftId].scheduled.push_back(leg);
+        for (const auto& flight : schedule.repositioning)
+            chains.erase(flight.spacecraftId);
         for (const auto& [ship, chain] : chains) {
             ++generated;
             std::vector<Mission> manifests;
@@ -747,6 +781,7 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 {"best_found_seconds", bestFoundSeconds},
                 {"wins", wins}, {"costs", costs}, {"best_overall", peakOverall},
                 {"jobs", missionRows(result.jobs)}, {"bookings", bookingRows(result.plan.schedule)},
+                {"repositioning", repositioningRows(result.plan.schedule)},
                 {"projects", result.plan.construction.selectedInfrastructureIds}, {"legacy_score", a.score},
                 {"expanded_score", b.score}, {"start_days", result.plan.construction.startDays},
                 {"pool", pool}, {"frontier", frontier}, {"next_column", nextColumn}, {"partner", partner},
@@ -757,7 +792,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 {"admitted", admitted}, {"master_duplicates", masterDuplicates},
                 {"generation_duplicates", generationDuplicates}, {"exploration", exploration},
                 {"stagnant", stagnant}, {"escapes", escapes}, {"downhill", downhill},
-                {"repair_cursor", repairCursor}, {"repair_moves", repairMoves}, {"repair_skips", repairSkips}});
+                {"repair_cursor", repairCursor}, {"repair_moves", repairMoves}, {"repair_skips", repairSkips},
+                {"last_bounded_sweep", lastBoundedSweep}});
         }
         std::cout << std::setprecision(10) << "LONG_SEARCH," << elapsed + elapsedBefore << ',' << clock.remaining()
                   << ',' << iterations << ',' << duplicates << ',' << feasible << ',' << strategy
@@ -821,6 +857,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 throw std::runtime_error("Checkpoint changed an external obligation.");
         }
         SchedulingResult schedule;
+        if (state.contains("repositioning"))
+            readRepositioning(state.at("repositioning"), schedule);
         std::unordered_set<int> assigned;
         for (const auto& row : state.at("bookings")) {
             const int id = row.at(0);
@@ -869,6 +907,7 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 history.remember(key.get<std::string>());
             generationDuplicates = state.value("generation_duplicates", size_t{0});
         }
+        lastBoundedSweep = state.value("last_bounded_sweep", std::string{});
         if (construction.totalCost > budget)
             throw std::runtime_error("Checkpoint exceeds construction budget.");
         elapsedBefore = state.at("elapsed");
@@ -893,6 +932,7 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
             return;
         if (frontier.is_null()) {
             frontier = {{"jobs", missionRows(result.jobs)}, {"bookings", bookingRows(result.plan.schedule)},
+                {"repositioning", repositioningRows(result.plan.schedule)},
                 {"projects", result.plan.construction.selectedInfrastructureIds},
                 {"start_days", result.plan.construction.startDays}};
         }
@@ -918,6 +958,15 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
             return;
         }
         SchedulingResult candidate;
+        if (frontier.contains("repositioning")) {
+            readRepositioning(frontier.at("repositioning"), candidate);
+            if (std::any_of(candidate.repositioning.begin(), candidate.repositioning.end(),
+                    [&](const auto& flight) { return flight.spacecraftId == ship || flight.spacecraftId == other; })) {
+                ++compatibilityRejected;
+                advance();
+                return;
+            }
+        }
         std::unordered_set<int> assigned;
         std::map<int, Mission> manifests;
         for (const auto& row : frontier.at("jobs")) {
@@ -983,6 +1032,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
             for (const auto& row : exploration.at("jobs"))
                 currentJobs.push_back(readMission(row));
             current.schedule = {};
+            if (exploration.contains("repositioning"))
+                readRepositioning(exploration.at("repositioning"), current.schedule);
             for (const auto& row : exploration.at("bookings"))
                 current.schedule.scheduled.push_back(readBooking(row));
             current.schedule.missionsScheduled = static_cast<int>(current.schedule.scheduled.size());
@@ -994,6 +1045,7 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         const auto saveExploration = [&] {
             if (longSearch->expandingHybrid)
                 exploration = {{"jobs", missionRows(currentJobs)}, {"bookings", bookingRows(current.schedule)},
+                    {"repositioning", repositioningRows(current.schedule)},
                     {"projects", current.construction.selectedInfrastructureIds},
                     {"starts", current.construction.startDays}};
         };
@@ -1027,10 +1079,17 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         while (true) {
             PlanningBudget::checkpoint();
             if (longSearch->expandingHybrid) {
-                masterStep();
+                // When the incumbent stalls, spend more turns on generating
+                // new schedules instead of recombining the same small pool.
+                const auto plateau = 64 + data.missions.size();
+                const size_t masterStride = data.missions.size() < 500 && stagnant >= plateau ? 4 : 1;
+                const bool backlog = pool.size() - nextColumn > std::max<size_t>(32, data.ships.size() * 2);
+                if (backlog || iterations % masterStride == 0)
+                    masterStep();
                 // Drain accumulated work before generating another batch. A
                 // full validated proposal can still publish before admission.
-                if (pool.size() - nextColumn > std::max<size_t>(32, data.ships.size() * 2)) {
+                if (backlog && (!longSearch->reconstructChains || data.missions.size() >= 5000 ||
+                        stagnant < 64 + data.missions.size())) {
                     ++throttled;
                     continue;
                 }
@@ -1046,7 +1105,8 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 else {
                     op = 0;
                     for (size_t i = 1; i < trials.size(); ++i)
-                        if (wins[i] / (1 + costs[i]) > wins[op] / (1 + costs[op]))
+                        if (wins[i] / std::max(.001, costs[i]) >
+                                wins[op] / std::max(.001, costs[op]))
                             op = i;
                 }
             }
@@ -1066,7 +1126,147 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
             auto jobs = longSearch->neighborhoods ? currentJobs : result.jobs;
             SchedulingResult schedule;
             bool changesItineraries = true;
-            if (longSearch->coordinatedSearch && op == 2 && !jobs.empty()) {
+            if (recoveryTurn(longSearch->reconstructChains, data.missions.size(), stagnant, iterations)) {
+                const auto seed = result.plan.schedule;
+                const auto manifest = result.jobs;
+                const auto incumbentBuild = result.plan.construction;
+                auto sweep = "bounded-repair:" + planKey(seed, incumbentBuild, manifest);
+                const size_t depth = std::min<size_t>(8, std::bit_width(stagnant / 64));
+                appendKey(sweep, depth);
+                const auto before = result.accepted;
+                const auto evaluatedBefore = evaluated;
+                const auto feasibleBefore = feasible;
+                size_t generatedHere = 0;
+                if (sweep != lastBoundedSweep && !history.contains(sweep)) {
+                    std::cout << "BOUNDED_REPAIR_BEGIN," << iterations << ',' << stagnant
+                              << ',' << depth << std::endl;
+                    auto supplies = knownProductionChanges;
+                    const auto builds = constructionEvents(data.projects, incumbentBuild);
+                    supplies.insert(supplies.end(), builds.begin(), builds.end());
+                    PlanImprover::ReconstructionWork reconstruction;
+                    PlanImprover::reconstructChains(seed, manifest, data.ships, data.graph,
+                        data.inventory, weights, 8 * depth, [&](const SchedulingResult& candidate) {
+                            ++generatedHere;
+                            if (candidate.scheduled.size() <= seed.scheduled.size())
+                                return;
+                            auto key = planKey(candidate, incumbentBuild, manifest);
+                            if (history.contains(key)) {
+                                ++duplicates;
+                                return;
+                            }
+                            const bool valid = replay(candidate, incumbentBuild, manifest);
+                            history.remember(std::move(key));
+                            ++evaluated;
+                            feasible += valid;
+                        }, (depth - 1) * 8, supplies, &reconstruction);
+                    std::cout << "RECONSTRUCTION_WORK," << iterations << ','
+                              << reconstruction.seedInventoryRejected << ',' << reconstruction.trials
+                              << ',' << reconstruction.routeFailures << ','
+                              << reconstruction.reservationFailures << '\n';
+                    // Solve a restricted binary construction subproblem exactly
+                    // when all masks finish. Fix bookings and all other projects.
+                    std::vector<int> switches;
+                    auto fixed = incumbentBuild.selectedInfrastructureIds;
+                    for (const auto& project : data.projects)
+                        if (project.status == ConstructionStatus::Proposed && switches.size() < 3)
+                            switches.push_back(project.id);
+                    std::erase_if(fixed, [&](int id) {
+                        return std::find(switches.begin(), switches.end(), id) != switches.end();
+                    });
+                    for (size_t mask = 0; mask < (size_t{1} << switches.size()); ++mask) {
+                        PlanningBudget::checkpoint();
+                        auto ids = fixed;
+                        for (size_t i = 0; i < switches.size(); ++i)
+                            if (mask & (size_t{1} << i))
+                                ids.push_back(switches[i]);
+                        std::sort(ids.begin(), ids.end());
+                        auto build = portfolio(ids);
+                        if (build.totalCost > budget)
+                            continue;
+                        build.startDays = incumbentBuild.startDays;
+                        std::erase_if(build.startDays, [&](const auto& day) {
+                            return !std::binary_search(ids.begin(), ids.end(), day.first);
+                        });
+                        auto key = planKey(seed, build, manifest);
+                        if (history.contains(key)) {
+                            ++duplicates;
+                            continue;
+                        }
+                        const bool valid = replay(seed, build, manifest);
+                        history.remember(std::move(key));
+                        ++evaluated;
+                        feasible += valid;
+                    }
+                    lastBoundedSweep = std::move(sweep);
+                    std::cout << "BOUNDED_REPAIR_END," << iterations << ',' << generatedHere
+                              << ',' << evaluated - evaluatedBefore << ',' << feasible - feasibleBefore
+                              << ',' << result.accepted - before << ','
+                              << std::chrono::duration<double>(PlanningBudget::Clock::now() - start).count()
+                              << std::endl;
+                }
+                costs[op] += std::chrono::duration<double>(PlanningBudget::Clock::now() - start).count();
+                if (result.accepted != before) {
+                    wins[op] += result.accepted - before;
+                    improvements += result.accepted - before;
+                    stagnant = 0;
+                    current = result.plan;
+                    currentJobs = result.jobs;
+                    saveExploration();
+                    report("bounded-repair-improved", true);
+                }
+                continue;
+            } else if (longSearch->reconstructChains && data.missions.size() < 5000 &&
+                    op == 2 && trials[op] % 2 == 1 && !jobs.empty()) {
+                schedule = base.schedule;
+                std::unordered_set<int> booked, occupied;
+                for (const auto& leg : schedule.scheduled) {
+                    booked.insert(leg.missionId);
+                    occupied.insert(leg.spacecraftId);
+                }
+                for (const auto& flight : schedule.repositioning)
+                    occupied.insert(flight.spacecraftId);
+                std::vector<const Mission*> omitted;
+                for (const auto& job : jobs)
+                    if (!booked.contains(job.id))
+                        omitted.push_back(&job);
+                if (!omitted.empty() && !data.ships.empty()) {
+                    const size_t probe = trials[op] / 2;
+                    const auto& job = *omitted[probe % omitted.size()];
+                    auto ship = data.ships[(probe / omitted.size()) % data.ships.size()];
+                    const auto attempt = "position:" + planKey(schedule, construction, jobs);
+                    auto key = attempt;
+                    appendKey(key, ship.id, job.id);
+                    if (!history.remember(std::move(key))) {
+                        ++generationDuplicates;
+                    } else if (!occupied.contains(ship.id) && ship.currentLocation != job.origin &&
+                            ship.speed > 0 && ship.availableAt < job.deadline) {
+                        const auto empty = Dijkstra::findShortestPath(data.graph, ship.currentLocation,
+                            job.origin, RouteWeights{0, 1, 0}, 0);
+                        const double arrival = ship.availableAt + empty.metrics.time / ship.speed;
+                        if (empty.found && empty.metrics.fuel <= ship.currentFuel &&
+                                arrival > ship.availableAt && arrival < job.deadline) {
+                            auto positioned = ship;
+                            positioned.currentLocation = job.origin;
+                            positioned.currentFuel -= empty.metrics.fuel;
+                            positioned.availableAt = arrival;
+                            const auto loaded = Dijkstra::findShortestPath(data.graph, job.origin,
+                                job.destination, weights, job.cargoAmount);
+                            double delivery;
+                            if (loaded.found && MissionScheduler::feasible(job, positioned, arrival,
+                                    loaded.metrics, delivery)) {
+                                schedule.repositioning.push_back({ship.id, ship.currentLocation,
+                                    job.origin, ship.availableAt, arrival, empty.routeIds, {0, 1, 0}});
+                                schedule.scheduled.push_back({job.id, ship.id, arrival, delivery,
+                                    loaded.metrics.fuel, loaded.path, loaded.routeIds, weights,
+                                    FlightEstimate::from(loaded.metrics, arrival, ship.speed)});
+                                ++schedule.missionsScheduled;
+                                std::erase(schedule.rejectedMissionIds, job.id);
+                            }
+                        }
+                    }
+                }
+            } else if (longSearch->coordinatedSearch && op == 2 && !jobs.empty() &&
+                    base.schedule.repositioning.empty()) {
                 schedule = base.schedule;
                 std::unordered_map<int, const Mission*> byId;
                 std::unordered_set<int> booked;
@@ -1100,7 +1300,50 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
                 }
                 std::unordered_set<int> shipsToRepair, removed;
                 std::unordered_map<int, size_t> suffixLengths;
+                std::unordered_set<int> repositioned;
+                for (const auto& flight : schedule.repositioning)
+                    repositioned.insert(flight.spacecraftId);
+                std::unordered_map<int, double> conflictStart;
+                std::unordered_map<int, double> remainingFuel;
+                for (const auto& ship : data.ships)
+                    remainingFuel.emplace(ship.id, ship.currentFuel);
+                const auto pickupRoute = Dijkstra::findShortestPath(data.graph, focus.origin,
+                    focus.destination, RouteWeights{0, 1, 0}, focus.cargoAmount);
+                for (const auto& leg : schedule.scheduled) {
+                    PlanningBudget::checkpoint();
+                    const auto& booking = *byId.at(leg.missionId);
+                    const auto& initialShip = *carriers.at(leg.spacecraftId);
+                    auto available = initialShip;
+                    available.currentLocation = focus.origin;
+                    available.currentFuel = remainingFuel.at(leg.spacecraftId);
+                    available.availableAt = std::max(initialShip.availableAt, leg.departureTime);
+                    double arrival;
+                    const bool canUseSlot = pickupRoute.found && MissionScheduler::feasible(
+                        focus, available, available.availableAt, pickupRoute.metrics, arrival);
+                    remainingFuel.at(leg.spacecraftId) -= leg.fuelUsed;
+                    const bool inventoryConflict = booking.cargoType == focus.cargoType &&
+                        booking.origin == focus.origin && leg.departureTime <= focus.deadline;
+                    const bool carrierConflict = booking.origin == focus.origin && canUseSlot &&
+                        (booking.destination != focus.origin || leg.arrivalTime +
+                            pickupRoute.metrics.time / initialShip.speed > focus.deadline ||
+                            remainingFuel.at(leg.spacecraftId) < pickupRoute.metrics.fuel);
+                    if (!repositioned.contains(leg.spacecraftId) && (inventoryConflict || carrierConflict) &&
+                        (conflictStart.contains(leg.spacecraftId) || conflictStart.size() < radius)) {
+                        const auto [entry, inserted] = conflictStart.try_emplace(leg.spacecraftId, leg.departureTime);
+                        if (!inserted)
+                            entry->second = std::min(entry->second, leg.departureTime);
+                    }
+                }
+                for (const auto& [carrier, departure] : conflictStart)
+                    shipsToRepair.insert(carrier);
                 for (auto it = schedule.scheduled.rbegin(); it != schedule.scheduled.rend(); ++it) {
+                    if (repositioned.contains(it->spacecraftId))
+                        continue;
+                    if (const auto conflict = conflictStart.find(it->spacecraftId); conflict != conflictStart.end()) {
+                        if (it->departureTime >= conflict->second)
+                            removed.insert(it->missionId);
+                        continue;
+                    }
                     const auto& job = *byId.at(it->missionId);
                     auto& length = suffixLengths[it->spacecraftId];
                     if (shipsToRepair.contains(it->spacecraftId) && length < 1 + radius / 3) {
@@ -1512,16 +1755,38 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         const double available = std::max(0.0, clock.remaining() - clock.reserve());
         const bool earlyAid = progressive && coordinatedAllocator && data.missions.size() >= 5000
             && std::isfinite(available);
-        const double initialDeadline = clock.elapsed() + available * (earlyAid ? .30 : .65);
+        const bool largeConstruction = earlyAid && data.missions.size() < 50000;
+        const double initialDeadline = clock.elapsed() + available *
+            (largeConstruction ? .45 : earlyAid ? .30 : .65);
         const double constructionDeadline = clock.elapsed() + available * .82;
         if (longSearch && longSearch->reconstructChains && data.missions.size() >= 5000 && available > 0) {
             clock.stage("direct-seed");
             try {
-                PlanningBudget::PhaseLimit limit(clock, clock.elapsed() + available * .10);
-                const auto direct = MissionScheduler::schedule(data.missions, data.ships, data.graph,
-                    weights, false, {}, &initialInventory, true, {}, nullptr, false, sharedRoutes, true);
+                if (data.missions.size() < 50000) {
+                    PlanningBudget::PhaseLimit limit(clock, clock.elapsed() + available * .10);
+                    const auto direct = MissionScheduler::schedule(data.missions, data.ships, data.graph,
+                        weights, false, {}, &initialInventory, true, {}, nullptr, false, sharedRoutes, true);
+                    if (!direct.scheduled.empty())
+                        replay(direct, {}, data.missions);
+                } else {
+                SchedulingResult direct;
+                {
+                    // Return the constructed prefix at the soft cutoff. Replay
+                    // has its own window and must not inherit the routing cutoff.
+                    const double now = clock.elapsed();
+                    const double left = std::max(0.0, initialDeadline - now);
+                    PlanningBudget::PhaseLimit limit(clock, now +
+                        (data.missions.size() >= 50000 ? left * .65 : available * .10));
+                    direct = MissionScheduler::schedule(data.missions, data.ships, data.graph,
+                        weights, false, {}, &initialInventory, true, [](const SchedulingResult&) {},
+                        nullptr, false, sharedRoutes, true);
+                }
                 if (!direct.scheduled.empty())
+                {
+                    clock.stage("direct-seed-validation");
                     replay(direct, {}, data.missions);
+                }
+                }
             } catch (const PlanningBudget::Interrupted&) {
                 if (*clock.reason())
                     throw;
@@ -1531,13 +1796,19 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         const bool extendDirectSeed = longSearch && longSearch->reconstructChains &&
             data.missions.size() >= 50000 && !result.plan.schedule.scheduled.empty();
         size_t lastValidatedPrefix = 0;
+        double nextPrefixCheck = 0;
         {
         PlanningBudget::PhaseLimit limit(clock, progressive ? initialDeadline : 0);
         prefix = MissionScheduler::schedule(data.missions, data.ships, data.graph, weights, false, {},
             &initialInventory, true, [&](const SchedulingResult& partial) {
+                if (largeConstruction && lastValidatedPrefix && clock.elapsed() < nextPrefixCheck)
+                    return;
                 clock.stage("prefix-validation");
+                const double before = clock.elapsed();
                 replay(partial, {}, data.missions);
                 lastValidatedPrefix = partial.scheduled.size();
+                if (largeConstruction)
+                    nextPrefixCheck = clock.elapsed() + 4 * (clock.elapsed() - before);
                 clock.stage("initial-scheduling");
             }, profileInitial ? &result.initialProfile : nullptr, false, sharedRoutes, false,
             extendDirectSeed ? &result.plan.schedule : nullptr);
@@ -1710,6 +1981,7 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         ++result.interrupted;
     }
 
+    const double planningSeconds = clock.elapsed();
     clock.finalWork();
     if (prefix.interrupted && *clock.reason() && std::string_view(clock.exhaustedAt()) != "long-search" &&
         !prefix.scheduled.empty() && clock.memoryAvailable()) {
@@ -1720,6 +1992,12 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
             ++result.interrupted;
         }
     }
+    // Publish the validated incumbent before optional event simulation.
+    // A cooperative timeout in final replay must not delay recovery.
+    const double publicationStart = clock.elapsed();
+    if (longSearch)
+        report("return", true);
+    const double simulationStart = clock.elapsed();
     if (result.forecast && clock.memoryAvailable()) {
         try {
             clock.stage("simulation");
@@ -1742,7 +2020,9 @@ AnytimePlan CivilizationPlanner::anytime(const benchmark::Scenario& data, const 
         for (const auto& job : data.missions)
             result.plan.schedule.rejectedMissionIds.push_back(job.id);
     if (longSearch)
-        report("return", true);
+        std::cout << "FINAL_PHASES," << planningSeconds << ',' << publicationStart - planningSeconds
+                  << ',' << simulationStart - publicationStart << ',' << clock.elapsed() - simulationStart
+                  << ',' << static_cast<bool>(result.simulation) << '\n';
     if (progressive)
         std::cout << "PROGRESSIVE_PROFILE," << initialEnd << ',' << candidateStart << ',' << searchStart << ','
                   << constructionDeferred << ',' << candidateProfile.totalSeconds << ','

@@ -9,6 +9,176 @@ namespace regression {
 void testPlanImprovement() {
     auto [graph, first, second, ship] = makeFlightFixture();
     {
+        const std::vector<Mission> jobs{first, second};
+        const std::vector<ResourceDemand> stock{{1, 0, 0, 1}, {2, 0, 0, 1}, {3, 0, 0, 1}};
+        auto seed = MissionScheduler::schedule({first}, {ship}, graph);
+        seed.scheduled.front().departureTime = 1;
+        seed.scheduled.front().arrivalTime = 2;
+        Event farm;
+        farm.eventType = EventType::ConstructionCompleted;
+        farm.affectedObjectId = 1;
+        farm.severity = 6;
+        bool recovered = false;
+        PlanImprover::reconstructChains(seed, jobs, {ship}, graph, stock, {}, 32,
+            [&](const auto& candidate) {
+                recovered |= SimulationEngine::run(graph, stock, jobs, {ship}, candidate, {farm}).completed == 2;
+            }, 0, {farm});
+        require(recovered, "A known construction event must supply the retained and dependent bookings.");
+    }
+    {
+        GalaxyGraph network;
+        addTestRoute(network, 101, 1, 2, 1, 1, 20);
+        addTestRoute(network, 102, 1, 3, 1, 1, 20);
+        addTestRoute(network, 103, 1, 4, 1, 1, 20);
+        addTestRoute(network, 104, 4, 1, 1, 1, 20);
+        addTestRoute(network, 105, 1, 5, 1, 1, 20);
+        auto a = ship;
+        auto b = ship;
+        auto c = ship;
+        b.id = 2;
+        c.id = 3;
+        b.reliability = c.reliability = .9;
+        c.maxCargoCapacity = 6;
+        auto firstBooking = first;
+        firstBooking.cargoAmount = 10;
+        firstBooking.deadline = 1;
+        auto secondBooking = first;
+        secondBooking.id = 102;
+        secondBooking.destination = 3;
+        secondBooking.deadline = 1;
+        auto thirdBooking = first;
+        thirdBooking.id = 103;
+        thirdBooking.destination = 5;
+        thirdBooking.deadline = 3;
+        auto omitted = first;
+        omitted.id = 104;
+        omitted.destination = 4;
+        omitted.deadline = 1;
+        omitted.requirements.minReliability = .95;
+        const std::vector<Spacecraft> fleet{a, b, c};
+        const std::vector<Mission> jobs{firstBooking, secondBooking, thirdBooking, omitted};
+        const std::vector<ResourceDemand> stock{{1, 28, 0, 1}, {2, 0, 0, 1},
+            {3, 0, 0, 1}, {4, 0, 0, 1}, {5, 0, 0, 1}};
+        SchedulingResult seed;
+        for (size_t i = 0; i < fleet.size(); ++i) {
+            auto single = MissionScheduler::schedule({jobs[i]}, {fleet[i]}, network);
+            seed.scheduled.push_back(single.scheduled.at(0));
+        }
+        seed.missionsScheduled = 3;
+        bool found = false;
+        PlanImprover::reconstructChains(seed, jobs, fleet, network, stock, {}, 128,
+            [&](const auto& candidate) {
+                const auto actual = SimulationEngine::run(network, stock, jobs, fleet, candidate, {});
+                if (actual.completed != 4 || actual.failed || actual.repositioningFailed)
+                    return;
+                const auto assignedTo = [&](int id) {
+                    return std::find_if(candidate.scheduled.begin(), candidate.scheduled.end(),
+                        [id](const auto& leg) { return leg.missionId == id; })->spacecraftId;
+                };
+                found |= assignedTo(omitted.id) == a.id && assignedTo(firstBooking.id) == b.id &&
+                    assignedTo(secondBooking.id) == c.id && assignedTo(thirdBooking.id) == a.id;
+            });
+        require(found, "The exact four-completion fixture requires all three occupied carriers to change jobs.");
+    }
+    {
+        auto network = graph;
+        addTestRoute(network, 95, 2, 4, 1, 1, 20);
+        addTestRoute(network, 96, 4, 5, 1, 1, 20);
+        addTestRoute(network, 97, 5, 2, 1, 1, 20);
+        addTestRoute(network, 98, 6, 1, 1, 1, 20);
+        auto retained = second;
+        retained.deadline = 9;
+        auto omitted = first;
+        omitted.id = 75;
+        omitted.origin = 4;
+        omitted.destination = 5;
+        omitted.deadline = 4;
+        auto carrier = ship;
+        carrier.currentFuel = carrier.maxFuelCapacity = 20;
+        const std::vector<Mission> jobs{first, retained, omitted};
+        const std::vector<ResourceDemand> stock{{1, 6, 0, 1}, {2, 0, 0, 1},
+            {3, 0, 0, 1}, {4, 6, 0, 1}, {5, 0, 0, 1}};
+        const std::vector<Mission> noAid;
+        const InventoryPlanningInput inventory{stock, stock, noAid};
+        auto seed = MissionScheduler::schedule({first, retained}, {carrier}, network,
+            {}, false, {}, &inventory);
+        require(seed.scheduled.size() == 2, "Occupied-chain fixture must start with two bookings.");
+        for (auto& leg : seed.scheduled) {
+            ++leg.departureTime;
+            ++leg.arrivalTime;
+        }
+        seed.repositioning.push_back({carrier.id, 6, 1, 0, 1, {98}, {}});
+        carrier.currentLocation = 6;
+        bool inserted = false;
+        PlanImprover::reconstructChains(seed, jobs, {carrier}, network, stock, {}, 32,
+            [&](const auto& candidate) {
+                const auto actual = SimulationEngine::run(network, stock, jobs, {carrier}, candidate, {});
+                inserted |= actual.completed == 3 && actual.repositioningCompleted == 3 &&
+                    !actual.repositioningFailed;
+            });
+        require(inserted, "An omitted mission must fit between two occupied bookings using empty flights.");
+    }
+    {
+        auto network = graph;
+        addTestRoute(network, 93, 4, 1, 1, 2, 1);
+        addTestRoute(network, 94, 4, 1, 1, 3, 1);
+        auto positioned = ship;
+        positioned.currentLocation = 4;
+        positioned.operatingCost = 2;
+        SchedulingResult plan;
+        plan.repositioning.push_back({ship.id, 4, 1, 0, 1, {93}, {}});
+        plan.scheduled.push_back({first.id, ship.id, 1, 2, 2, {1, 2}, {1}, {}, {}});
+        const std::vector<ResourceDemand> stock{{1, 6, 0, 1}, {2, 0, 0, 1}};
+        Event blocked;
+        blocked.eventType = EventType::RouteBlocked;
+        blocked.affectedObjectId = 93;
+        const auto actual = SimulationEngine::run(network, stock, {first}, {positioned}, plan, {blocked});
+        require(actual.repositioningCompleted == 1 && actual.completed == 1 &&
+            actual.repositioningFailed == 0 && actual.fuel == 5 && actual.transportationCost == 4 &&
+            actual.deliveredAmount == 6,
+            "An empty flight must reroute and enable cargo without consuming inventory or earning service credit.");
+    }
+    {
+        auto network = graph;
+        addTestRoute(network, 90, 1, 4, 1, 1, 20);
+        addTestRoute(network, 91, 4, 1, 1, 1, 20);
+        addTestRoute(network, 92, 1, 5, 1, 1, 20);
+        auto donorBooking = first;
+        donorBooking.deadline = 1;
+        auto receiverBooking = first;
+        receiverBooking.id = 90;
+        receiverBooking.destination = 5;
+        auto omitted = first;
+        omitted.id = 91;
+        omitted.destination = 4;
+        omitted.deadline = 1;
+        omitted.requirements.minReliability = .95;
+        auto connector = omitted;
+        connector.id = 92;
+        connector.origin = 4;
+        connector.destination = 1;
+        connector.deadline = 2;
+        auto receiver = ship;
+        receiver.id++;
+        receiver.reliability = .9;
+        const std::vector<Spacecraft> fleet{ship, receiver};
+        const std::vector<Mission> jobs{donorBooking, receiverBooking, omitted, connector};
+        const std::vector<ResourceDemand> stock{{1, 18, 0, 1}, {2, 0, 0, 1},
+            {4, 0, 0, 1}, {5, 0, 0, 1}};
+        auto seed = MissionScheduler::schedule({donorBooking}, {ship}, network);
+        const auto other = MissionScheduler::schedule({receiverBooking}, {receiver}, network);
+        seed.scheduled.push_back(other.scheduled.at(0));
+        ++seed.missionsScheduled;
+        int completed = 0;
+        PlanImprover::reconstructChains(seed, jobs, fleet, network, stock, {}, 24,
+            [&](const auto& candidate) {
+                const auto actual = SimulationEngine::run(network, stock, jobs, fleet, candidate, {});
+                if (!actual.failed)
+                    completed = std::max(completed, actual.completed);
+            });
+        require(completed == 4, "A loaded connector must enable exchanging both spacecraft suffixes.");
+    }
+    {
         auto network = graph;
         addTestRoute(network, 98, 2, 1, 1, 1, 20);
         addTestRoute(network, 99, 1, 4, 1, 1, 20);
@@ -22,7 +192,8 @@ void testPlanImprovement() {
         auto omitted = existing;
         omitted.id = 72;
         omitted.requirements.minReliability = .95;
-        omitted.deadline = 2;
+        omitted.deadline = 3;
+        existing.cargoType = ResourceType::Water;
         auto receiver = ship;
         receiver.id++;
         receiver.reliability = .9;
@@ -33,7 +204,8 @@ void testPlanImprovement() {
         receiver.currentFuel = receiver.maxFuelCapacity = 30;
         const std::vector<Spacecraft> fleet{donor, receiver};
         const std::vector<Mission> jobs{original, bridge, existing, omitted};
-        const std::vector<ResourceDemand> stock{{1, 18, 0, 1}, {2, 0, 0, 1}, {4, 0, 0, 1}};
+        const std::vector<ResourceDemand> stock{{1, 6, 0, 1}, {2, 0, 0, 1}, {4, 0, 0, 1},
+            {1, 6, 0, 1, ResourceType::Water}, {4, 0, 0, 1, ResourceType::Water}};
         const std::vector<Mission> noAid;
         const InventoryPlanningInput input{stock, stock, noAid};
         auto seed = MissionScheduler::schedule({original, bridge}, {donor}, network, {},
