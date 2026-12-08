@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 388" role="img">
+<title>Realized civilization scores</title><rect width="780" height="388" fill="#fff"/>
+<g font-family="system-ui, sans-serif" fill="#182934">
+<text x="22" y="31" font-size="21" font-weight="700">Realized civilization scores</text>
+<text x="22" y="53" font-size="13">Score points · separate formulas</text>
+<rect x="22" y="66" width="12" height="12" fill="#176687"/><text x="39" y="77" font-size="12">Legacy</text>
+<rect x="268" y="66" width="12" height="12" fill="#a45325"/><text x="285" y="77" font-size="12">Expanded Balanced</text>
+<rect x="514" y="66" width="12" height="12" fill="#466b42"/><text x="531" y="77" font-size="12">Modeled Supplemental</text>
+<text x="22" y="113" font-size="13">Small</text>
+<rect x="240" y="97" width="273.40" height="13" fill="#176687"/><text x="520.40" y="108" font-size="12">62.14</text>
+<rect x="240" y="115" width="345.00" height="13" fill="#a45325"/><text x="592.00" y="126" font-size="12">78.41</text>
+<rect x="240" y="133" width="358.11" height="13" fill="#466b42"/><text x="605.11" y="144" font-size="12">81.39</text>
+<text x="22" y="185" font-size="13">Medium</text>
+<rect x="240" y="169" width="252.00" height="13" fill="#176687"/><text x="499.00" y="180" font-size="12">57.27</text>
+<rect x="240" y="187" width="311.35" height="13" fill="#a45325"/><text x="558.35" y="198" font-size="12">70.76</text>
+<rect x="240" y="205" width="336.93" height="13" fill="#466b42"/><text x="583.93" y="216" font-size="12">76.58</text>
+<text x="22" y="257" font-size="13">Large</text>
+<rect x="240" y="241" width="258.57" height="13" fill="#176687"/><text x="505.57" y="252" font-size="12">58.77</text>
+<rect x="240" y="259" width="339.74" height="13" fill="#a45325"/><text x="586.74" y="270" font-size="12">77.21</text>
+<rect x="240" y="277" width="356.72" height="13" fill="#466b42"/><text x="603.72" y="288" font-size="12">81.07</text>
+<text x="22" y="329" font-size="13">Extreme</text>
+<rect x="240" y="313" width="240.74" height="13" fill="#176687"/><text x="487.74" y="324" font-size="12">54.71</text>
+<rect x="240" y="331" width="327.57" height="13" fill="#a45325"/><text x="574.57" y="342" font-size="12">74.45</text>
+<rect x="240" y="349" width="345.92" height="13" fill="#466b42"/><text x="592.92" y="360" font-size="12">78.62</text>
+</g></svg>

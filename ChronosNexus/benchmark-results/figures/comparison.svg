@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 244" role="img">
+<title>Scheduling policy comparison</title><rect width="780" height="244" fill="#fff"/>
+<g font-family="system-ui, sans-serif" fill="#182934">
+<text x="22" y="31" font-size="21" font-weight="700">Scheduling policy comparison</text>
+<text x="22" y="53" font-size="13">Completed missions · matched 5-second budgets</text>
+<rect x="22" y="66" width="12" height="12" fill="#176687"/><text x="39" y="77" font-size="12">security</text>
+<rect x="207" y="66" width="12" height="12" fill="#a45325"/><text x="224" y="77" font-size="12">expanded</text>
+<rect x="392" y="66" width="12" height="12" fill="#466b42"/><text x="409" y="77" font-size="12">service</text>
+<rect x="577" y="66" width="12" height="12" fill="#74528e"/><text x="594" y="77" font-size="12">security-priority</text>
+<text x="22" y="113" font-size="13">Medium scarcity</text>
+<rect x="240" y="97" width="0.00" height="13" fill="#176687"/><text x="247.00" y="108" font-size="12">0.00</text>
+<rect x="240" y="115" width="47.41" height="13" fill="#a45325"/><text x="294.41" y="126" font-size="12">32.00</text>
+<rect x="240" y="133" width="74.08" height="13" fill="#466b42"/><text x="321.08" y="144" font-size="12">50.00</text>
+<rect x="240" y="151" width="99.27" height="13" fill="#74528e"/><text x="346.27" y="162" font-size="12">67.00</text>
+<text x="22" y="185" font-size="13">Medium urgent events</text>
+<rect x="240" y="169" width="94.83" height="13" fill="#176687"/><text x="341.83" y="180" font-size="12">64.00</text>
+<rect x="240" y="187" width="308.19" height="13" fill="#a45325"/><text x="555.19" y="198" font-size="12">208.00</text>
+<rect x="240" y="205" width="308.19" height="13" fill="#466b42"/><text x="555.19" y="216" font-size="12">208.00</text>
+<rect x="240" y="223" width="379.31" height="13" fill="#74528e"/><text x="626.31" y="234" font-size="12">256.00</text>
+</g></svg>

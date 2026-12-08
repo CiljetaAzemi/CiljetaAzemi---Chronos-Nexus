@@ -1,0 +1,3 @@
+size,seed,mode,completed,failed,delivered,route_replans,reroutes,replan_seconds,engine_seconds,average_replan_seconds
+medium,20261118,stress,207,66,5164.64,35,29,0.0082571,0.110193,0.000236
+medium,20261118,stress-all-routes,207,66,5164.64,215,29,0.012915,0.102824,0.000060

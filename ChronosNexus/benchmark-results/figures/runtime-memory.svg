@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 800" role="img"><title>Runtime and peak memory by dataset size</title><rect width="780" height="800" fill="#fff"/>
+<g font-family="system-ui, sans-serif" fill="#182934">
+<text x="22" y="31" font-size="21" font-weight="700">End-to-end runtime</text>
+<text x="22" y="53" font-size="13">Seconds · process wall clock</text>
+<rect x="22" y="66" width="12" height="12" fill="#176687"/><text x="39" y="77" font-size="12">Measured</text>
+<rect x="392" y="66" width="12" height="12" fill="#a45325"/><text x="409" y="77" font-size="12">Limit</text>
+<text x="22" y="113" font-size="13">Small</text>
+<rect x="240" y="97" width="34.29" height="13" fill="#176687"/><text x="281.29" y="108" font-size="12">5.07</text>
+<rect x="240" y="115" width="47.38" height="13" fill="#a45325"/><text x="294.38" y="126" font-size="12">7.00</text>
+<text x="22" y="185" font-size="13">Medium</text>
+<rect x="240" y="169" width="61.33" height="13" fill="#176687"/><text x="308.33" y="180" font-size="12">9.06</text>
+<rect x="240" y="187" width="81.23" height="13" fill="#a45325"/><text x="328.23" y="198" font-size="12">12.00</text>
+<text x="22" y="257" font-size="13">Large</text>
+<rect x="240" y="241" width="158.31" height="13" fill="#176687"/><text x="405.31" y="252" font-size="12">23.39</text>
+<rect x="240" y="259" width="203.08" height="13" fill="#a45325"/><text x="450.08" y="270" font-size="12">30.00</text>
+<text x="22" y="329" font-size="13">Extreme</text>
+<rect x="240" y="313" width="280.15" height="13" fill="#176687"/><text x="527.15" y="324" font-size="12">41.39</text>
+<rect x="240" y="331" width="406.15" height="13" fill="#a45325"/><text x="653.15" y="342" font-size="12">60.00</text>
+</g>
+<path d="M22 394H758" stroke="#ccd6df"/>
+<g transform="translate(0 400)"><g font-family="system-ui, sans-serif" fill="#182934">
+<text x="22" y="31" font-size="21" font-weight="700">Peak resident memory</text>
+<text x="22" y="53" font-size="13">MiB · Linux process peak</text>
+<rect x="22" y="66" width="12" height="12" fill="#176687"/><text x="39" y="77" font-size="12">Measured</text>
+<rect x="392" y="66" width="12" height="12" fill="#a45325"/><text x="409" y="77" font-size="12">Limit</text>
+<text x="22" y="113" font-size="13">Small</text>
+<rect x="240" y="97" width="11.90" height="13" fill="#176687"/><text x="258.90" y="108" font-size="12">29.74</text>
+<rect x="240" y="115" width="409.60" height="13" fill="#a45325"/><text x="656.60" y="126" font-size="12">1,024.00</text>
+<text x="22" y="185" font-size="13">Medium</text>
+<rect x="240" y="169" width="14.47" height="13" fill="#176687"/><text x="261.48" y="180" font-size="12">36.19</text>
+<rect x="240" y="187" width="409.60" height="13" fill="#a45325"/><text x="656.60" y="198" font-size="12">1,024.00</text>
+<text x="22" y="257" font-size="13">Large</text>
+<rect x="240" y="241" width="39.82" height="13" fill="#176687"/><text x="286.82" y="252" font-size="12">99.55</text>
+<rect x="240" y="259" width="409.60" height="13" fill="#a45325"/><text x="656.60" y="270" font-size="12">1,024.00</text>
+<text x="22" y="329" font-size="13">Extreme</text>
+<rect x="240" y="313" width="320.47" height="13" fill="#176687"/><text x="567.47" y="324" font-size="12">801.17</text>
+<rect x="240" y="331" width="409.60" height="13" fill="#a45325"/><text x="656.60" y="342" font-size="12">1,024.00</text>
+</g></g></svg>
