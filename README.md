@@ -11,28 +11,17 @@ The project is a C++20 planner and discrete-event simulator. It distributes supp
 - **Budgeted optimization.** Improve a validated incumbent through coordinated schedule changes, with checkpoints for replay and continuation.
 - **Reproducible evaluation.** Load JSON scenarios or generate seeded benchmarks, then export plans, realized outcomes, and performance statistics.
 
-## Quick start
+## Build and Execution Instructions
 
-On Windows, install Visual Studio with **Desktop development with C++**, open [the solution](ChronosNexus/ChronosNexus.slnx), and select **Release | x64**. From Developer PowerShell at the repository root:
-
-```powershell
-msbuild .\ChronosNexus\ChronosNexus\ChronosNexus.vcxproj /m /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$PWD/build-submission/"
-& .\build-submission\ChronosNexus.exe --self-test
-& .\build-submission\ChronosNexus.exe --scenario-file ChronosNexus/ChronosNexus/examples/scenario.json --output result.json
-$result = Get-Content result.json -Raw | ConvertFrom-Json
-$result.simulation | Select-Object scheduled, completed, failed, delivered_amount | Format-List
-```
-
-The example sends food from Origin to Haven, proposes medicine aid, and includes a production decrease. The validated run exported the following outcome. The program prints a separate timing and memory record to the console.
+**Windows.** Install Visual Studio with **Desktop development with C++**, open the solution, select **Release | x64**, and choose **Build Solution**. Run the built executable with `--self-test`. To run the bundled scenario, use the arguments below from the repository root. [Visual Studio solution](ChronosNexus/ChronosNexus.slnx) · [PowerShell build and JSON inspection](ChronosNexus/benchmark-results/README.md#windows-build-commands-and-json-inspection)
 
 ```text
-scheduled        : 2
-completed        : 2
-failed           : 0
-delivered_amount : 8
+ChronosNexus.exe --scenario-file ChronosNexus/ChronosNexus/examples/scenario.json --output result.json
 ```
 
-On Linux, use a C++20 compiler and CMake:
+Use the full path to the executable if needed.
+
+**Linux.** From the repository root, use CMake and a C++20 compiler.
 
 ```bash
 cmake -S ChronosNexus/ChronosNexus -B build -DCMAKE_BUILD_TYPE=Release
@@ -41,7 +30,14 @@ ctest --test-dir build --output-on-failure
 ./build/ChronosNexus --scenario-file ChronosNexus/ChronosNexus/examples/scenario.json --output result.json
 ```
 
-Open the JSON and inspect `planned.assignments`, `planned.infrastructure`, and `planned.forecast` for the proposed decisions. The `simulation` object contains mission outcomes, stock and depletion accounting, and replanning records. Try the separate shortage and route disruption fixtures to observe recovery. [Example scenarios](ChronosNexus/ChronosNexus/examples/)
+The verified example completed both scheduled missions and delivered eight cargo units. The values below come from `result.json`.
+
+```text
+scheduled        : 2
+completed        : 2
+failed           : 0
+delivered_amount : 8
+```
 
 ## Model and workflow
 

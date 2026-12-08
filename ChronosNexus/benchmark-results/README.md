@@ -43,3 +43,17 @@ The [chain reconstruction ablation](chain-reconstruction.csv) preserves every re
 The archived Small dynamic run used expanding-hybrid search with welfare priority. Most of its forecast Expanded improvement occurred in the first minute. Its final realized Expanded score was 73.49312. The figure shows forecast scores at recorded timestamps. [Eight-hour milestone data](long-run-milestones.csv)
 
 ![Historical eight-hour Small convergence in forecast Expanded score](figures/convergence.svg)
+
+## Windows build commands and JSON inspection
+
+Run the following from the repository root in Developer PowerShell. This builds to an explicit output directory, runs the regression suite, executes the bundled scenario, and prints its realized outcomes.
+
+```powershell
+msbuild .\ChronosNexus\ChronosNexus\ChronosNexus.vcxproj /m /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$PWD/build-submission/"
+& .\build-submission\ChronosNexus.exe --self-test
+& .\build-submission\ChronosNexus.exe --scenario-file ChronosNexus/ChronosNexus/examples/scenario.json --output result.json
+$result = Get-Content result.json -Raw | ConvertFrom-Json
+$result.simulation | Select-Object scheduled, completed, failed, delivered_amount | Format-List
+```
+
+Open the JSON and inspect `planned.assignments`, `planned.infrastructure`, and `planned.forecast` for the proposed decisions. The `simulation` object contains mission outcomes, stock and depletion accounting, and replanning records. Try the separate shortage and route disruption fixtures to observe recovery. [Example scenarios](../ChronosNexus/examples/)
