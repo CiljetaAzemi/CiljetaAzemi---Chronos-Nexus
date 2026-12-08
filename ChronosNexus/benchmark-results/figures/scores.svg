@@ -1,25 +1,52 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 388" role="img">
-<title>Realized civilization scores</title><rect width="780" height="388" fill="#fff"/>
-<g font-family="system-ui, sans-serif" fill="#182934">
-<text x="22" y="31" font-size="21" font-weight="700">Realized civilization scores</text>
-<text x="22" y="53" font-size="13">Score points · separate formulas</text>
-<rect x="22" y="66" width="12" height="12" fill="#176687"/><text x="39" y="77" font-size="12">Legacy</text>
-<rect x="268" y="66" width="12" height="12" fill="#a45325"/><text x="285" y="77" font-size="12">Expanded Balanced</text>
-<rect x="514" y="66" width="12" height="12" fill="#466b42"/><text x="531" y="77" font-size="12">Modeled Supplemental</text>
-<text x="22" y="113" font-size="13">Small</text>
-<rect x="240" y="97" width="273.40" height="13" fill="#176687"/><text x="520.40" y="108" font-size="12">62.14</text>
-<rect x="240" y="115" width="345.00" height="13" fill="#a45325"/><text x="592.00" y="126" font-size="12">78.41</text>
-<rect x="240" y="133" width="358.11" height="13" fill="#466b42"/><text x="605.11" y="144" font-size="12">81.39</text>
-<text x="22" y="185" font-size="13">Medium</text>
-<rect x="240" y="169" width="252.00" height="13" fill="#176687"/><text x="499.00" y="180" font-size="12">57.27</text>
-<rect x="240" y="187" width="311.35" height="13" fill="#a45325"/><text x="558.35" y="198" font-size="12">70.76</text>
-<rect x="240" y="205" width="336.93" height="13" fill="#466b42"/><text x="583.93" y="216" font-size="12">76.58</text>
-<text x="22" y="257" font-size="13">Large</text>
-<rect x="240" y="241" width="258.57" height="13" fill="#176687"/><text x="505.57" y="252" font-size="12">58.77</text>
-<rect x="240" y="259" width="339.74" height="13" fill="#a45325"/><text x="586.74" y="270" font-size="12">77.21</text>
-<rect x="240" y="277" width="356.72" height="13" fill="#466b42"/><text x="603.72" y="288" font-size="12">81.07</text>
-<text x="22" y="329" font-size="13">Extreme</text>
-<rect x="240" y="313" width="240.74" height="13" fill="#176687"/><text x="487.74" y="324" font-size="12">54.71</text>
-<rect x="240" y="331" width="327.57" height="13" fill="#a45325"/><text x="574.57" y="342" font-size="12">74.45</text>
-<rect x="240" y="349" width="345.92" height="13" fill="#466b42"/><text x="592.92" y="360" font-size="12">78.62</text>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="241" viewBox="0 0 640 241" role="img">
+<title>Realized civilization scores by dataset size</title>
+<rect width="640" height="241" fill="white"/>
+<g font-family="Arial, sans-serif" font-size="12" fill="#20252a">
+<rect x="136.95" y="7.00" width="10.00" height="10.00" fill="#0072B2"/>
+<text x="151.95" y="16.00" text-anchor="start" >Legacy</text>
+<rect x="203.15" y="7.00" width="10.00" height="10.00" fill="#D55E00"/>
+<text x="218.15" y="16.00" text-anchor="start" >Expanded Balanced</text>
+<rect x="343.05" y="7.00" width="10.00" height="10.00" fill="#009E73"/>
+<text x="358.05" y="16.00" text-anchor="start" >Modeled Supplemental</text>
+<text x="54.00" y="37.00" text-anchor="start" font-weight="bold">Civilization score (points)</text>
+<path d="M54.00 214.00L622.00 214.00" stroke="#343a40" fill="none"/>
+<text x="47.00" y="218.00" text-anchor="end" >0</text>
+<path d="M54.00 172.25L622.00 172.25" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="176.25" text-anchor="end" >25</text>
+<path d="M54.00 130.50L622.00 130.50" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="134.50" text-anchor="end" >50</text>
+<path d="M54.00 88.75L622.00 88.75" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="92.75" text-anchor="end" >75</text>
+<path d="M54.00 47.00L622.00 47.00" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="51.00" text-anchor="end" >100</text>
+<path d="M54.00 47.00L54.00 214.00" stroke="#343a40" fill="none"/>
+<text x="125.00" y="231.00" text-anchor="middle" >Small</text>
+<rect x="72.00" y="110.23" width="34.00" height="103.77" fill="#0072B2"/>
+<text x="89.00" y="106.23" text-anchor="middle" font-size="10">62.14</text>
+<rect x="108.00" y="83.06" width="34.00" height="130.94" fill="#D55E00"/>
+<text x="125.00" y="79.06" text-anchor="middle" font-size="10">78.41</text>
+<rect x="144.00" y="78.08" width="34.00" height="135.92" fill="#009E73"/>
+<text x="161.00" y="74.08" text-anchor="middle" font-size="10">81.39</text>
+<text x="267.00" y="231.00" text-anchor="middle" >Medium</text>
+<rect x="214.00" y="118.35" width="34.00" height="95.65" fill="#0072B2"/>
+<text x="231.00" y="114.35" text-anchor="middle" font-size="10">57.27</text>
+<rect x="250.00" y="95.83" width="34.00" height="118.17" fill="#D55E00"/>
+<text x="267.00" y="91.83" text-anchor="middle" font-size="10">70.76</text>
+<rect x="286.00" y="86.12" width="34.00" height="127.88" fill="#009E73"/>
+<text x="303.00" y="82.12" text-anchor="middle" font-size="10">76.58</text>
+<text x="409.00" y="231.00" text-anchor="middle" >Large</text>
+<rect x="356.00" y="115.86" width="34.00" height="98.14" fill="#0072B2"/>
+<text x="373.00" y="111.86" text-anchor="middle" font-size="10">58.77</text>
+<rect x="392.00" y="85.05" width="34.00" height="128.95" fill="#D55E00"/>
+<text x="409.00" y="81.05" text-anchor="middle" font-size="10">77.21</text>
+<rect x="428.00" y="78.61" width="34.00" height="135.39" fill="#009E73"/>
+<text x="445.00" y="74.61" text-anchor="middle" font-size="10">81.07</text>
+<text x="551.00" y="231.00" text-anchor="middle" >Extreme</text>
+<rect x="498.00" y="122.63" width="34.00" height="91.37" fill="#0072B2"/>
+<text x="515.00" y="118.63" text-anchor="middle" font-size="10">54.71</text>
+<rect x="534.00" y="89.67" width="34.00" height="124.33" fill="#D55E00"/>
+<text x="551.00" y="85.67" text-anchor="middle" font-size="10">74.45</text>
+<rect x="570.00" y="82.71" width="34.00" height="131.29" fill="#009E73"/>
+<text x="587.00" y="78.71" text-anchor="middle" font-size="10">78.62</text>
+</g>
+</svg>

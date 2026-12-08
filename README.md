@@ -231,9 +231,9 @@ The final Linux results use GCC 13.3 on Kaggle CPU with a 1,024 MiB limit. Small
 
 Mission totals include generated supply trips where labeled “All.” Failed counts are simulator outcomes, so unscheduled obligations are outside that count. Medium’s critical ending shortage rounds to zero. Supplemental scores use the acceptance scenario’s modeled survival and energy inputs. The acceptance record does not provide a comparable Experimental Overall value for this table. [Verified acceptance data](ChronosNexus/benchmark-results/acceptance.csv) · [Original run summary](ChronosNexus/benchmark-results/summary.json)
 
-![Realized Legacy, Expanded Balanced and modeled Supplemental scores](ChronosNexus/benchmark-results/figures/scores.svg)
+<img src="ChronosNexus/benchmark-results/figures/scores.svg" alt="Realized Legacy, Expanded Balanced and modeled Supplemental scores" width="640">
 
-![Runtime and peak resident memory in separate panels](ChronosNexus/benchmark-results/figures/runtime-memory.svg)
+<img src="ChronosNexus/benchmark-results/figures/runtime-memory.svg" alt="Runtime and peak resident memory in separate panels" width="640">
 
 Extreme completed 3,682 of 50,000 original missions and retained 17,500 units of critical ending shortage. Large completed 2,046 of 5,000 and retained 1,027.38 units. Successful execution at scale therefore coexists with substantial service gaps.
 
@@ -253,7 +253,7 @@ Small improved by 0.11279 Expanded points with the same original completions. Me
 
 ### Objective-policy comparison
 
-![Matched Medium policy comparisons](ChronosNexus/benchmark-results/figures/comparison.svg)
+<img src="ChronosNexus/benchmark-results/figures/comparison.svg" alt="Matched Medium policy comparisons" width="640">
 
 The matched Medium scarcity cases show the service trade-off across weights. Security, balanced, and service profiles completed 0, 32, and 50 missions respectively, all with critical ending shortage of 350. Strict security-priority with indexed aid reached 67 completions and zero critical ending shortage, with fuel rising from 1,271.08 to 3,579.82 versus the indexed weighted baseline. Compare raw outcomes across profiles because the scalar formulas differ.
 

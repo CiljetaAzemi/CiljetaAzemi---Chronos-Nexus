@@ -1,20 +1,46 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 244" role="img">
-<title>Scheduling policy comparison</title><rect width="780" height="244" fill="#fff"/>
-<g font-family="system-ui, sans-serif" fill="#182934">
-<text x="22" y="31" font-size="21" font-weight="700">Scheduling policy comparison</text>
-<text x="22" y="53" font-size="13">Completed missions · matched 5-second budgets</text>
-<rect x="22" y="66" width="12" height="12" fill="#176687"/><text x="39" y="77" font-size="12">security</text>
-<rect x="207" y="66" width="12" height="12" fill="#a45325"/><text x="224" y="77" font-size="12">expanded</text>
-<rect x="392" y="66" width="12" height="12" fill="#466b42"/><text x="409" y="77" font-size="12">service</text>
-<rect x="577" y="66" width="12" height="12" fill="#74528e"/><text x="594" y="77" font-size="12">security-priority</text>
-<text x="22" y="113" font-size="13">Medium scarcity</text>
-<rect x="240" y="97" width="0.00" height="13" fill="#176687"/><text x="247.00" y="108" font-size="12">0.00</text>
-<rect x="240" y="115" width="47.41" height="13" fill="#a45325"/><text x="294.41" y="126" font-size="12">32.00</text>
-<rect x="240" y="133" width="74.08" height="13" fill="#466b42"/><text x="321.08" y="144" font-size="12">50.00</text>
-<rect x="240" y="151" width="99.27" height="13" fill="#74528e"/><text x="346.27" y="162" font-size="12">67.00</text>
-<text x="22" y="185" font-size="13">Medium urgent events</text>
-<rect x="240" y="169" width="94.83" height="13" fill="#176687"/><text x="341.83" y="180" font-size="12">64.00</text>
-<rect x="240" y="187" width="308.19" height="13" fill="#a45325"/><text x="555.19" y="198" font-size="12">208.00</text>
-<rect x="240" y="205" width="308.19" height="13" fill="#466b42"/><text x="555.19" y="216" font-size="12">208.00</text>
-<rect x="240" y="223" width="379.31" height="13" fill="#74528e"/><text x="626.31" y="234" font-size="12">256.00</text>
-</g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="242" viewBox="0 0 640 242" role="img">
+<title>Completed missions by scheduling policy in matched five-second Medium tests</title>
+<rect width="640" height="242" fill="white"/>
+<g font-family="Arial, sans-serif" font-size="12" fill="#20252a">
+<rect x="30.15" y="7.00" width="10.00" height="10.00" fill="#0072B2"/>
+<text x="45.15" y="16.00" text-anchor="start" >Security weights</text>
+<rect x="163.35" y="7.00" width="10.00" height="10.00" fill="#D55E00"/>
+<text x="178.35" y="16.00" text-anchor="start" >Balanced weights</text>
+<rect x="296.55" y="7.00" width="10.00" height="10.00" fill="#009E73"/>
+<text x="311.55" y="16.00" text-anchor="start" >Service weights</text>
+<rect x="423.05" y="7.00" width="10.00" height="10.00" fill="#76559A"/>
+<text x="438.05" y="16.00" text-anchor="start" >Strict security priority</text>
+<text x="54.00" y="37.00" text-anchor="start" font-weight="bold">Completed missions</text>
+<path d="M54.00 214.00L622.00 214.00" stroke="#343a40" fill="none"/>
+<text x="47.00" y="218.00" text-anchor="end" >0</text>
+<path d="M54.00 180.60L622.00 180.60" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="184.60" text-anchor="end" >60</text>
+<path d="M54.00 147.20L622.00 147.20" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="151.20" text-anchor="end" >120</text>
+<path d="M54.00 113.80L622.00 113.80" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="117.80" text-anchor="end" >180</text>
+<path d="M54.00 80.40L622.00 80.40" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="84.40" text-anchor="end" >240</text>
+<path d="M54.00 47.00L622.00 47.00" stroke="#dfe3e6" fill="none"/>
+<text x="47.00" y="51.00" text-anchor="end" >300</text>
+<path d="M54.00 47.00L54.00 214.00" stroke="#343a40" fill="none"/>
+<text x="196.00" y="231.00" text-anchor="middle" >Scarcity</text>
+<rect x="125.00" y="214.00" width="34.00" height="0.00" fill="#0072B2"/>
+<text x="142.00" y="210.00" text-anchor="middle" font-size="10">0</text>
+<rect x="161.00" y="196.19" width="34.00" height="17.81" fill="#D55E00"/>
+<text x="178.00" y="192.19" text-anchor="middle" font-size="10">32</text>
+<rect x="197.00" y="186.17" width="34.00" height="27.83" fill="#009E73"/>
+<text x="214.00" y="182.17" text-anchor="middle" font-size="10">50</text>
+<rect x="233.00" y="176.70" width="34.00" height="37.30" fill="#76559A"/>
+<text x="250.00" y="172.70" text-anchor="middle" font-size="10">67</text>
+<text x="480.00" y="231.00" text-anchor="middle" >Urgent events</text>
+<rect x="409.00" y="178.37" width="34.00" height="35.63" fill="#0072B2"/>
+<text x="426.00" y="174.37" text-anchor="middle" font-size="10">64</text>
+<rect x="445.00" y="98.21" width="34.00" height="115.79" fill="#D55E00"/>
+<text x="462.00" y="94.21" text-anchor="middle" font-size="10">208</text>
+<rect x="481.00" y="98.21" width="34.00" height="115.79" fill="#009E73"/>
+<text x="498.00" y="94.21" text-anchor="middle" font-size="10">208</text>
+<rect x="517.00" y="71.49" width="34.00" height="142.51" fill="#76559A"/>
+<text x="534.00" y="67.49" text-anchor="middle" font-size="10">256</text>
+</g>
+</svg>
