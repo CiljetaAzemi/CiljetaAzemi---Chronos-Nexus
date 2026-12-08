@@ -251,7 +251,7 @@ Small improved by 0.11279 Expanded points with the same original completions. Me
 
 <img src="ChronosNexus/benchmark-results/figures/comparison.svg" alt="Matched Medium policy comparisons" width="640">
 
-The matched Medium scarcity cases show the service trade-off across weights. Security, balanced, and service profiles completed 0, 32, and 50 missions respectively, all with critical ending shortage of 350. Strict security-priority with indexed aid reached 67 completions and zero critical ending shortage, with fuel rising from 1,271.08 to 3,579.82 versus the indexed weighted baseline. Compare raw outcomes across profiles because the scalar formulas differ.
+The matched Medium scarcity cases show the service trade-off across weights. Security, balanced, and service profiles completed 0, 32, and 50 missions respectively, all with critical ending shortage of 350. The strict-security policy shown in the figure completed 67 missions and left 170 units of critical ending shortage. A separate strict-security run with indexed aid also completed 67 missions and reduced that shortage to zero, with fuel rising from 1,271.08 to 3,579.82 versus the indexed weighted baseline. Compare raw outcomes across profiles because the scalar formulas differ.
 
 ### Six-hour CPU experiments
 
@@ -301,7 +301,7 @@ JSON separates forecasts and assignments from actual deliveries, failures, short
 
 ## Limitations
 
-The full problem includes knapsack and coupled resource-constrained fleet scheduling. Exact optimization is practical for selected subproblems and test fixtures. The integrated heuristic has no demonstrated global optimality gap or approximation ratio. Conservative travel times and bounded neighborhoods can exclude productive schedules. Development appraisals and survival projections depend on scenario inputs. The measured Extreme run demonstrates bounded execution on a large instance and also exposes low mission coverage and substantial shortages. The archived traces provide limited evidence of sustained improvement under extended budgets.
+The full problem includes knapsack and coupled resource-constrained fleet scheduling. Exact optimization is practical for selected subproblems and test fixtures. The integrated heuristic has no demonstrated global optimality gap or approximation ratio. Conservative travel times and bounded neighborhoods can exclude productive schedules. Development appraisals and survival projections depend on scenario inputs. The measured Extreme run demonstrates bounded execution on a large instance and also exposes low mission coverage and substantial shortages. The archived traces provide limited evidence of sustained improvement under extended budgets. Budget checks are cooperative. A validation or finalization step can run past a configured limit before the next check.
 
 ## Conclusion
 
