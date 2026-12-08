@@ -33,3 +33,4 @@ obj/
 /ChronosNexus/benchmark-results/**/build.log
 /ChronosNexus/benchmark-results/**/demo.txt
 /ChronosNexus/benchmark-results/**/binary-sha256.txt
+/docs/

@@ -30,7 +30,6 @@ The submission runs are short acceptance tests. Historical comparisons used diff
 
 Use the [main report](../../README.md#reproducing-the-experiments) to build and execute the acceptance matrix. Copy the exact commands from the run summary when diagnosing an individual case. Use a fresh output path and compare the same scenario, seed, score definition, budget and hardware. The historical closure pair can be repeated with the Windows benchmark runner using modes `stress,stress-all-routes`, size Medium and seed 20261118. Historical figures describe their original executable and are not assertions of identical runtime on a later build.
 
-Historical filenames referenced by the requirements tracker retain their original paths inside the separately preserved local evidence archive.
 
 ## Supplementary comparisons
 

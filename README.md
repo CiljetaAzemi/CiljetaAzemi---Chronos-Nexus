@@ -1,4 +1,4 @@
-# Chronos Nexus
+# Chronos Nexus: Autonomous Interstellar Civilization Optimization
 
 **Autonomous planning for a resource-constrained interstellar civilization**
 
@@ -301,7 +301,7 @@ The preflight builds on Linux, runs the self-tests, and executes the four short 
 
 ## Outputs and specification coverage
 
-JSON separates forecasts and assignments from actual deliveries, failures, shortages, waste, distance, fuel, transportation cost, risk, survival estimates, and civilization scores. It records dynamic decisions, event handling, and replanning time. Benchmark reports add elapsed time, peak memory, expanded graph states, candidate evaluations, and planner-state visits. Pruning percentages refer to the measured routing extensions in their stated scope. The size of the global search space and its unique-state count are unavailable. The requirements tracker maps the professor’s core requirements, deliverables, and optional challenges to implementation and evidence. [Requirements tracker](docs/Chronos_Nexus_Complete_Requirements_Tracker.xlsx) · [Experimental evidence](ChronosNexus/benchmark-results/README.md)
+JSON separates forecasts and assignments from actual deliveries, failures, shortages, waste, distance, fuel, transportation cost, risk, survival estimates, and civilization scores. It records dynamic decisions, event handling, and replanning time. Benchmark reports add elapsed time, peak memory, expanded graph states, candidate evaluations, and planner-state visits. Pruning percentages refer to the measured routing extensions in their stated scope. The size of the global search space and its unique-state count are unavailable. [Experimental evidence](ChronosNexus/benchmark-results/README.md)
 
 ## Limitations
 
