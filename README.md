@@ -257,11 +257,18 @@ Small improved by 0.11279 Expanded points with the same original completions. Me
 
 The matched Medium scarcity cases show the service trade-off across weights. Security, balanced, and service profiles completed 0, 32, and 50 missions respectively, all with critical ending shortage of 350. Strict security-priority with indexed aid reached 67 completions and zero critical ending shortage, with fuel rising from 1,271.08 to 3,579.82 versus the indexed weighted baseline. Compare raw outcomes across profiles because the scalar formulas differ.
 
-![Historical Small forecast Expanded convergence](ChronosNexus/benchmark-results/figures/convergence.svg)
+### Six-hour CPU experiments
 
-The historical eight-hour Small run made most of its forecast Expanded gain in its first minute. Its realized Expanded score was 73.49312. The sampled curve is forecast evidence for that historical configuration. It does not establish sustained long-run gains.
+The four archived runs each used about six hours of search. They used a different configuration from the short acceptance runs, so the two series are reported separately.
 
-The separate six-hour series realized 30, 97, 2,031 and 19,271 original completions on Small through Extreme. Extreme's original run did not finish simulation. Its reported outcome comes from replaying the saved incumbent with a separate simulation budget. The short acceptance and six-hour series use different configurations and should be read as separate experiments. [Six-hour realized outcomes](ChronosNexus/benchmark-results/six-hour-outcomes.csv) · [Forecast milestones](ChronosNexus/benchmark-results/six-hour-milestones.csv)
+| Dataset | Original missions completed | Realized Expanded | Critical ending shortage | Search peak RSS (MiB) |
+|---|---:|---:|---:|---:|
+| Small | 30/50 (60.00%) | 77.42722 | 0.00 | 84.85 |
+| Medium | 97/500 (19.40%) | 68.38295 | 0.00 | 99.34 |
+| Large | 2,031/5,000 (40.62%) | 74.74323 | 20.00 | 91.59 |
+| Extreme | 19,271/50,000 (38.54%) | 74.00974 | 137.00 | 767.57 |
+
+Peak RSS comes from the original search runs. Extreme's original simulation did not finish. Its realized outcomes come from replaying the saved incumbent under a separate simulation budget, which took 5.43 seconds. The forecast traces show limited late improvement. [Six-hour realized outcomes](ChronosNexus/benchmark-results/six-hour-outcomes.csv) · [Forecast milestones](ChronosNexus/benchmark-results/six-hour-milestones.csv) · [Supplementary eight-hour Small experiment](ChronosNexus/benchmark-results/README.md#historical-eight-hour-small-experiment)
 
 ### Exact routing prechecks
 
@@ -298,7 +305,7 @@ JSON separates forecasts and assignments from actual deliveries, failures, short
 
 ## Limitations
 
-The full problem includes knapsack and coupled resource-constrained fleet scheduling. Exact optimization is practical for selected subproblems and test fixtures. The integrated heuristic has no demonstrated global optimality gap or approximation ratio. Conservative travel times and bounded neighborhoods can exclude productive schedules. Development appraisals and survival projections depend on scenario inputs. The measured Extreme run demonstrates bounded execution on a large instance and also exposes low mission coverage and substantial shortages. The limited late gains in the historical convergence trace remain an important qualification for extended budgets.
+The full problem includes knapsack and coupled resource-constrained fleet scheduling. Exact optimization is practical for selected subproblems and test fixtures. The integrated heuristic has no demonstrated global optimality gap or approximation ratio. Conservative travel times and bounded neighborhoods can exclude productive schedules. Development appraisals and survival projections depend on scenario inputs. The measured Extreme run demonstrates bounded execution on a large instance and also exposes low mission coverage and substantial shortages. The archived traces provide limited evidence of sustained improvement under extended budgets.
 
 ## Conclusion
 

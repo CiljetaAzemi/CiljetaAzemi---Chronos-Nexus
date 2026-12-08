@@ -37,3 +37,10 @@ Historical filenames referenced by the requirements tracker retain their origina
 ![Original mission completion percentage](figures/completion.svg)
 
 The [chain reconstruction ablation](chain-reconstruction.csv) preserves every recorded row, including unequal-budget follow-up runs. Pair the same seed, scenario, requested budget, fixed strategy, and binary hash when comparing the operator toggle.
+
+
+### Historical eight-hour Small experiment
+
+The archived Small dynamic run used expanding-hybrid search with welfare priority. Most of its forecast Expanded improvement occurred in the first minute. Its final realized Expanded score was 73.49312. The figure shows forecast scores at recorded timestamps. [Eight-hour milestone data](long-run-milestones.csv)
+
+![Historical eight-hour Small convergence in forecast Expanded score](figures/convergence.svg)
