@@ -1,7 +1,9 @@
 #pragma once
 
 #include <vector>
+#include <optional>
 #include "Resource.h"
+#include "Route.h"
 
 // Spacecraft capabilities required by a mission
 struct MissionRequirements {
@@ -38,6 +40,7 @@ public:
     double deadline = 0.0;
     int priority = 0;
     double importance = 0.0;
+    std::optional<RouteWeights> routeWeights;
 
     // Required spacecraft capabilities
     MissionRequirements requirements;

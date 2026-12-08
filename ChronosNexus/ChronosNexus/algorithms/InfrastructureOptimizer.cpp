@@ -72,8 +72,10 @@ InfrastructureOptimizationResult InfrastructureOptimizer::optimize(
         const double value = project->strategicValue;
 
         // Descending order prevents selecting a project twice.
+        PlanningBudget::ConstructionVisits work;
         for (int b = budget; b >= cost; --b) {
             PlanningBudget::checkpoint();
+            ++work.visited;
             const double newValue = dp[b - cost] + value;
 
             if (newValue > dp[b]) {

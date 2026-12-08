@@ -9,6 +9,25 @@ namespace regression {
 void testPlanImprovement() {
     auto [graph, first, second, ship] = makeFlightFixture();
     {
+        auto incumbent = first;
+        auto omitted = first;
+        incumbent.cargoAmount = omitted.cargoAmount = 1;
+        omitted.id = incumbent.id + 1000;
+        const std::vector<Mission> jobs{incumbent, omitted};
+        const std::vector<ResourceDemand> stock{{1, 1, 0, 1}, {2, 0, 0, 1}};
+        const auto seed = MissionScheduler::schedule({incumbent}, {ship}, graph);
+        require(seed.scheduled.size() == 1, "Replacement fixture requires a booked incumbent.");
+        bool replaced = false;
+        PlanImprover::reconstructChains(seed, jobs, {ship}, graph, stock, {}, 16,
+            [&](const auto& candidate) {
+                if (candidate.scheduled.size() != 1 || candidate.scheduled.front().missionId != omitted.id)
+                    return;
+                const auto replay = SimulationEngine::run(graph, stock, jobs, {ship}, candidate, {});
+                replaced |= replay.completed == 1 && replay.failed == 0;
+            }, 0, {}, nullptr, true);
+        require(replaced, "Replacement must release the incumbent stock reservation and replay successfully.");
+    }
+    {
         const std::vector<Mission> jobs{first, second};
         const std::vector<ResourceDemand> stock{{1, 0, 0, 1}, {2, 0, 0, 1}, {3, 0, 0, 1}};
         auto seed = MissionScheduler::schedule({first}, {ship}, graph);

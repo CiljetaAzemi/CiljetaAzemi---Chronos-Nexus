@@ -1,7 +1,9 @@
 #pragma once
 #include "Resource.h"
 #include "Mission.h"
+#include "Route.h"
 #include <optional>
+#include <vector>
 
 // Types of dynamic events
 enum class EventType {
@@ -52,5 +54,15 @@ public:
     ResourceType resourceType = ResourceType::Food;
     double changeAmount = 0.0;
     double duration = 0.0;
+    double populationAdded = 0;
+    double constructionEnergy = 0;
+    struct ColonyStock {
+        ResourceType resource;
+        double stock, target, production, consumption, storage;
+    };
+    std::vector<ColonyStock> discoveredStock;
+    std::vector<Route> discoveredRoutes;
     std::optional<Mission> urgentMission;
+    std::optional<int> constructionProjectId;
+    bool constructionCompletionOnly = false;
 };

@@ -40,6 +40,10 @@ public:
         std::unordered_set<int> colonyIds, double horizon, double constructionBudget, Weights weights);
     CivilizationMetrics evaluate(const SimulationResult& actual,
         const InfrastructureOptimizationResult& construction) const;
+    // Supplemental realized evaluation. Never used in planner comparisons.
+    std::string realizedReport(const SimulationResult& actual,
+        const InfrastructureOptimizationResult& construction,
+        const std::unordered_map<int, int>& population, double horizon) const;
     void addExternalObligation(const Mission& mission);
     void addUrgentObligation(const Mission& mission);
     size_t obligationCount() const { return obligations.size(); }

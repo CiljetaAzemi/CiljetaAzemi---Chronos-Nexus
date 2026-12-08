@@ -41,6 +41,7 @@ public:
     std::unordered_map<ResourceType, double> resourceImpact;
     double populationImpact = 0.0;
     double energyImpact = 0.0;
+    double constructionEnergy = 0.0;
     double strategicValue = 0.0;
     // Scenario appraisals for incremental economic, research, or colony development.
     std::array<double, 3> development{};

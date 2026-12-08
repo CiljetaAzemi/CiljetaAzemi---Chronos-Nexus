@@ -9,6 +9,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <iomanip>
 #include <limits>
 #include <map>
@@ -163,6 +164,7 @@ std::vector<Mission> proposeAid(const benchmark::Scenario& data, const RouteWeig
 
 void writeResult(Input input, std::ostream& destination, PlanningBudget* clock) {
     benchmark::Measurements measurements;
+    PlanningBudget::RoutingMeasurement routing;
     auto& data = input.data;
     const RouteWeights weights{0.02, 0.03, 0.5, 3.0, 2.0};
     Json proposals = Json::array();
@@ -240,7 +242,9 @@ void writeResult(Input input, std::ostream& destination, PlanningBudget* clock) 
     const auto forecast = clock ? (anytime.forecast ? std::move(*anytime.forecast) : SimulationResult{}) :
         SimulationEngine::run(data.graph, data.inventory, data.missions, data.ships,
             schedule, nominalEvents, {}, false, input.horizon, &nominalEvents);
-    const SimulationObjective scoring{objective, construction};
+    const auto population = data.populationByLocation();
+    const SimulationObjective scoring{objective, construction, &population, data.deprivationMortalityPerDay,
+        data.operationalEnergyPerFuel, data.operationalEnergyReference, data.inventoryEnergyConversion};
     const auto actual = clock ? (anytime.simulation ? std::move(*anytime.simulation) : SimulationResult{}) :
         SimulationEngine::run(data.graph, data.inventory, data.missions, data.ships,
             schedule, data.events, {}, false, input.horizon, &nominalEvents, &scoring);
@@ -269,11 +273,23 @@ void writeResult(Input input, std::ostream& destination, PlanningBudget* clock) 
     Json projects = Json::array();
     for (const auto& project : data.projects) {
         const auto& selected = construction.selectedInfrastructureIds;
-        if (std::find(selected.begin(), selected.end(), project.id) != selected.end())
+        if (std::find(selected.begin(), selected.end(), project.id) != selected.end()) {
+            constexpr std::array facilities{"energy_plant", "farm", "hospital", "factory",
+                "defense_system", "research_station", "spaceport", "mining_facility"};
+            Json production = Json::object();
+            for (const auto& [resource, rate] : project.resourceImpact)
+                production[resourceName(resource)] = rate;
+            const auto start = construction.startDays.find(project.id);
             projects.push_back({{"project_id", project.id}, {"location", project.locationId},
-                {"cost", project.constructionCost}, {"expected_completion", project.constructionTime},
+                {"facility_type", facilities.at(static_cast<size_t>(project.type))},
+                {"resource_production", std::move(production)},
+                {"cost", project.constructionCost}, {"expected_completion", project.constructionTime +
+                    (start == construction.startDays.end() ? 0 : start->second)},
                 {"strategic_value", project.strategicValue}, {"food_production",
-                 project.resourceImpact.contains(ResourceType::Food) ? project.resourceImpact.at(ResourceType::Food) : 0}});
+                 project.resourceImpact.contains(ResourceType::Food) ? project.resourceImpact.at(ResourceType::Food) : 0},
+                {"expected_population_added", project.populationImpact},
+                {"additional_energy_supplied_per_day", project.energyImpact}});
+        }
     }
     Json outcomes = Json::array();
     std::unordered_set<int> urgentIds;
@@ -345,6 +361,9 @@ void writeResult(Input input, std::ostream& destination, PlanningBudget* clock) 
         {"shortage_prediction", shortagePrediction(actual)},
         {"civilization", input.expandedObjective ? actualExpanded : actualLegacy},
         {"civilization_legacy", actualLegacy}, {"civilization_expanded", actualExpanded},
+        {"civilization_realized_supplement", hasSimulation ?
+            Json::parse(realizedExpanded.realizedReport(actual, construction, data.populationByLocation(),
+                input.horizon)) : Json(nullptr)},
         {"service_obligations", realizedLegacy.obligationCount()}
     };
     Json result{
@@ -361,6 +380,18 @@ void writeResult(Input input, std::ostream& destination, PlanningBudget* clock) 
     const auto reduction = benchmark::routeExtensionPrunedPercent(schedule);
     const auto peak = clock ? clock->peakBytes() : PlanningBudget({}).peakBytes();
     result["performance"] = {
+        {"planner_state_visits", {{"plan_evaluations_started", routing.work.planStatesStarted},
+            {"plan_evaluations_completed", routing.work.planStatesCompleted},
+            {"construction_transitions", routing.work.constructionStates},
+            {"assignment_probes", routing.work.assignmentStates},
+            {"repair_departure_probes", routing.work.repairStates},
+            {"reconstruction_trials", routing.work.reconstructionStates},
+            {"allocation_probes", routing.work.allocationStates},
+            {"partial_plan_visits", routing.work.partialPlanStates}}},
+        {"instrumented_total_routing_state_expansions", routing.work.states},
+        {"instrumented_total_routing_arcs_examined", routing.work.edges},
+        {"instrumented_constrained_route_states_expanded", routing.work.constrainedStates},
+        {"global_unique_states_explored", nullptr}, {"global_search_space_reduction_percent", nullptr},
         {"routing_state_expansions_retained_schedule_and_simulation",
             hasForecast ? Json(schedule.nodesExplored + (hasSimulation ? actual.nodesExplored : 0)) : Json(nullptr)},
         {"constrained_route_states_expanded_retained_schedule", schedule.constrainedStatesExpanded},
@@ -430,6 +461,7 @@ int runFile(int argc, char* argv[]) {
     destination.close();
     if (!destination)
         throw std::runtime_error("Cannot write output file: " + outputPath.string());
+    std::cout << "SCENARIO_END_TO_END," << clock.elapsed() << ',' << clock.peakBytes() << '\n';
     return 0;
 }
 }

@@ -29,6 +29,7 @@ public:
     // Check whether a location exists
     bool hasLocation(int locationId) const;
     size_t locationCount() const { return adjacencyList.size(); }
+    size_t routeCount() const { return routeIndex.size(); }
     const Route* findRoute(int routeId) const;
     GalaxyGraph reversed() const;
     std::uint64_t revision() const { return routeRevision; }

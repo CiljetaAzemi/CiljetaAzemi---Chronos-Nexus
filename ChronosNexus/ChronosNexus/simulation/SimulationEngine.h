@@ -35,8 +35,18 @@ struct SimulationResult {
     double remainingShortage = 0.0;
 
     std::unordered_map<int, double> finalResources;
-    struct ResourceOutcome { double endingShortage; double unserved; };
+    struct ResourceOutcome { double endingShortage; double unserved; double requested = 0; };
     std::unordered_map<int, std::unordered_map<ResourceType, ResourceOutcome>> resourceOutcomes;
+    std::unordered_map<int, double> constructionCompletions;
+    struct PopulationOutcome { double initial = 0, introduced = 0, expectedSurvivors = 0; };
+    std::unordered_map<int, PopulationOutcome> populationOutcomes;
+    std::optional<double> deprivationMortalityPerDay;
+    std::optional<double> modeledOperationalEnergy;
+    std::optional<double> modeledFlightEnergy;
+    std::optional<double> modeledStationaryEnergy;
+    double completedConstructionEnergy = 0;
+    std::optional<double> operationalEnergyReference;
+    double infrastructureEnergyProduced = 0;
     std::unordered_map<int, MissionStatus> missionStatuses;
     struct Delivery { double amount; double arrival; FlightEstimate estimate; };
     std::unordered_map<int, Delivery> deliveries;
@@ -108,6 +118,11 @@ struct InfrastructureOptimizationResult;
 struct SimulationObjective {
     const CivilizationObjective& initial;
     const InfrastructureOptimizationResult& construction;
+    const std::unordered_map<int, int>* population = nullptr;
+    std::optional<double> deprivationMortalityPerDay;
+    std::optional<double> operationalEnergyPerFuel;
+    std::optional<double> operationalEnergyReference;
+    std::optional<double> inventoryEnergyConversion;
 };
 
 class SimulationEngine {

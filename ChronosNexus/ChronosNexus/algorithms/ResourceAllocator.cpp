@@ -29,6 +29,7 @@ AllocationResult ResourceAllocator::allocate(
             continue;
 
         for (auto& supplier : planets) {
+            PlanningBudget::countState(PlanningBudget::StateVisit::Allocation);
 
             if (supplier.planetId == receiver.planetId || supplier.type != receiver.type)
                 continue;
@@ -89,6 +90,7 @@ AllocationResult ResourceAllocator::allocateWithRoutes(
     auto nearest = [&](const ResourceDemand& receiver) {
         const auto& suppliers = donors.at(receiver.type);
         ++result.candidates;
+        PlanningBudget::countState(PlanningBudget::StateVisit::Allocation);
         auto path = Dijkstra::findNearest(reverse, receiver.planetId,
             [&](int id) { return id != receiver.planetId && suppliers.contains(id); }, weights);
         result.nodesExplored += path.nodesExplored;

@@ -112,6 +112,19 @@ Input loadJson(std::istream& source) {
     check(input.horizon > 0, "horizon: must be positive");
 
     auto& data = input.data;
+    if (root.contains("deprivation_mortality_per_day"))
+        data.deprivationMortalityPerDay = number(root, "deprivation_mortality_per_day");
+    if (root.contains("operational_energy_per_fuel_unit")) {
+        data.operationalEnergyPerFuel = number(root, "operational_energy_per_fuel_unit");
+        data.operationalEnergyReference = number(root, "operational_energy_reference");
+        check(*data.operationalEnergyReference > 0, "operational_energy_reference: must be positive");
+    } else
+        check(!root.contains("operational_energy_reference"), "operational energy requires a fuel conversion");
+    if (root.contains("operational_energy_per_inventory_unit")) {
+        check(data.operationalEnergyPerFuel.has_value(), "inventory energy conversion requires flight calibration");
+        data.inventoryEnergyConversion = number(root, "operational_energy_per_inventory_unit");
+        check(*data.inventoryEnergyConversion > 0, "inventory energy conversion must be positive");
+    }
     std::set<int> locations, routes, ships, missions, projects, events;
     std::set<std::pair<int, ResourceType>> accounts;
     auto location = [&](const Json& row, const char* key) {
@@ -141,6 +154,7 @@ Input loadJson(std::istream& source) {
             data.stations.push_back(std::move(s));
         } else {
             p.population = optional(row, "population", 0);
+            check(p.population >= 0, "population must be nonnegative");
             p.technologyLevel = optional(row, "technology", 0);
             p.defenseLevel = optional(row, "defense", 0);
             p.strategicImportance = number(row, "strategic_importance", 0);
@@ -164,11 +178,15 @@ Input loadJson(std::istream& source) {
                 [&](const Planet& p) { return p.id == c.parentPlanetId; }),
                 "colony " + std::to_string(c.id) + ": unknown parent planet");
 
-    rows(root, "routes", [&](const Json& row) {
+    auto readRoute = [&](const Json& row, std::optional<int> discovered = std::nullopt) {
         Route r{};
         r.id = idOf(row, routes);
-        r.from = location(row, "from");
-        r.to = location(row, "to");
+        r.from = discovered ? get<int>(row, "from") : location(row, "from");
+        r.to = discovered ? get<int>(row, "to") : location(row, "to");
+        const auto accessible = [&](int id) { return locations.contains(id) || id == discovered; };
+        check(accessible(r.from) && accessible(r.to), "route contains an unknown endpoint");
+        check(!discovered || r.from == *discovered || r.to == *discovered,
+            "discovery route must connect the discovered colony");
         r.distance = number(row, "distance");
         r.travelTime = number(row, "travel_time");
         if (row.contains("travel_time_min"))
@@ -186,8 +204,9 @@ Input loadJson(std::istream& source) {
         r.risk = probability(row, "risk", 0);
         r.isAvailable = optional(row, "available", true);
         r.isWormhole = optional(row, "wormhole", false);
-        data.graph.addRoute(r);
-    });
+        return r;
+    };
+    rows(root, "routes", [&](const Json& row) { data.graph.addRoute(readRoute(row)); });
     rows(root, "inventory", [&](const Json& row) {
         ResourceDemand b{};
         b.planetId = location(row, "location");
@@ -235,6 +254,15 @@ Input loadJson(std::istream& source) {
         m.priority = get<int>(row, "priority");
         check(m.priority <= std::numeric_limits<int>::max() - 8, "priority: too large for planning adjustments");
         m.importance = number(row, "importance", 0);
+        if (row.contains("route_weights")) {
+            const auto& w = row.at("route_weights");
+            check(w.is_object(), "route_weights: expected an object");
+            m.routeWeights = RouteWeights{number(w, "distance", 0), number(w, "fuel", 0),
+                number(w, "time", 0), number(w, "risk", 0), number(w, "reliability", 0)};
+            const auto& weights = *m.routeWeights;
+            check(weights.distance > 0 || weights.fuel > 0 || weights.time > 0 ||
+                weights.risk > 0 || weights.reliability > 0, "route_weights: at least one weight must be positive");
+        }
         m.requirements.minCargoCapacity = number(row, "min_cargo_capacity", 0);
         m.requirements.minFuelCapacity = number(row, "min_fuel_capacity", 0);
         m.requirements.minSpeed = number(row, "min_speed", 0);
@@ -251,15 +279,46 @@ Input loadJson(std::istream& source) {
         p.constructionCost = get<int>(row, "cost");
         p.constructionTime = time(row, "completion_time");
         p.strategicValue = number(row, "strategic_value");
+        if (row.contains("facility_type")) {
+            static const std::map<std::string, InfrastructureType> facilities{
+                {"energy_plant", InfrastructureType::EnergyPlant}, {"farm", InfrastructureType::Farm},
+                {"hospital", InfrastructureType::Hospital}, {"factory", InfrastructureType::Factory},
+                {"defense_system", InfrastructureType::DefenseSystem}, {"research_station", InfrastructureType::ResearchStation},
+                {"spaceport", InfrastructureType::Spaceport}, {"mining_facility", InfrastructureType::MiningFacility}};
+            const auto found = facilities.find(get<std::string>(row, "facility_type"));
+            check(found != facilities.end(), "unknown facility_type");
+            p.type = found->second;
+        }
         p.development = {number(row, "economic_appraisal", 0), number(row, "research_appraisal", 0),
             number(row, "colony_appraisal", 0)};
+        p.populationImpact = number(row, "population_impact", 0);
+        p.energyImpact = number(row, "energy_supplied_per_day", 0);
+        p.constructionEnergy = number(row, "construction_energy", 0);
+        check(p.constructionEnergy == 0 || data.inventoryEnergyConversion.has_value(),
+            "construction_energy requires common-unit energy accounting");
+        check(p.populationImpact == 0 || std::any_of(data.planets.begin(), data.planets.end(),
+            [&](const Planet& loc) { return loc.id == p.locationId; }) ||
+            std::any_of(data.colonies.begin(), data.colonies.end(),
+                [&](const Colony& loc) { return loc.id == p.locationId; }),
+            "population impact requires a planet or colony");
         const double food = number(row, "food_production", 0);
         if (food > 0) {
             check(accounts.contains({p.locationId, ResourceType::Food}), "food production requires a food account");
             p.resourceImpact.emplace(ResourceType::Food, food);
         }
+        rows(row, "resource_production", [&](const Json& effect) {
+            const auto type = resource(effect);
+            const auto rate = number(effect, "rate");
+            check(rate > 0 && accounts.contains({p.locationId, type}),
+                "resource production requires a positive rate and matching account");
+            check(p.resourceImpact.emplace(type, rate).second, "duplicate project resource effect");
+        }, false);
+        check(p.energyImpact == 0 || (accounts.contains({p.locationId, ResourceType::Energy}) &&
+            !p.resourceImpact.contains(ResourceType::Energy)),
+            "energy supplied requires an Energy account and must not duplicate an Energy production entry");
         data.projects.push_back(std::move(p));
     }, false);
+    std::set<int> discoveredLocations;
     rows(root, "events", [&](const Json& row) {
         Event e;
         e.id = idOf(row, events);
@@ -294,6 +353,38 @@ Input loadJson(std::istream& source) {
             e.resourceType = resource(row);
             e.severity = probability(row, "severity");
             check(accounts.contains({e.affectedObjectId, e.resourceType}), "target: unknown inventory account");
+        } else if (type == "population_increase") {
+            e.eventType = EventType::PopulationIncrease;
+            e.affectedObjectType = AffectedObjectType::Planet;
+            check(locations.contains(e.affectedObjectId), "target: unknown location");
+            e.populationAdded = number(row, "population_added");
+            check(e.populationAdded > 0, "population_added: must be positive");
+        } else if (type == "resource_unavailable") {
+            e.eventType = EventType::ResourceUnavailable;
+            e.affectedObjectType = AffectedObjectType::Resource;
+            e.resourceType = resource(row);
+            e.duration = number(row, "duration");
+            check(e.duration > 0 && e.eventTime + e.duration > e.eventTime &&
+                e.eventTime + e.duration <= input.horizon, "outage must end within the scenario horizon");
+            check(accounts.contains({e.affectedObjectId, e.resourceType}), "target: unknown inventory account");
+        } else if (type == "new_colony_discovered") {
+            e.eventType = EventType::NewColonyDiscovered;
+            e.affectedObjectType = AffectedObjectType::Colony;
+            check(e.affectedObjectId >= 0 && !locations.contains(e.affectedObjectId) &&
+                discoveredLocations.insert(e.affectedObjectId).second,
+                "target: discovery requires a new location ID");
+            e.populationAdded = number(row, "population", 0);
+            std::set<ResourceType> resources;
+            rows(row, "inventory", [&](const Json& stock) {
+                Event::ColonyStock account{resource(stock), number(stock, "stock"), number(stock, "target"),
+                    number(stock, "production", 0), number(stock, "consumption", 0), number(stock, "storage")};
+                check(resources.insert(account.resource).second && account.stock <= account.storage &&
+                    account.target <= account.storage, "invalid or duplicate discovery inventory");
+                e.discoveredStock.push_back(account);
+            }, false);
+            rows(row, "routes", [&](const Json& route) {
+                e.discoveredRoutes.push_back(readRoute(route, e.affectedObjectId));
+            }, false);
         } else
             check(false, "type: unsupported simulator event '" + type + "'");
         if (optional(row, "announced", false)) {

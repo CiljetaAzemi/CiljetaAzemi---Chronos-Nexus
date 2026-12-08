@@ -239,7 +239,8 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
                 return false;
             }
         }
-        auto path = findRoute(mission, weights);
+        const auto missionWeights = mission.routeWeights.value_or(weights);
+        auto path = findRoute(mission, missionWeights);
         if (!path.found)
             return false;
 
@@ -249,13 +250,14 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
         double bestDeparture = 0;
         double bestScore = std::numeric_limits<double>::infinity();
         PathResult bestPath;
-        RouteWeights bestWeights = weights;
+        RouteWeights bestWeights = missionWeights;
         auto consider = [&](const PathResult& candidate, const RouteWeights& candidateWeights) {
             if (!candidate.found)
                 return;
             for (size_t i : origin->second) {
                 PlanningBudget::checkpoint();
                 ++result.candidates;
+                PlanningBudget::countState(PlanningBudget::StateVisit::Assignment);
                 if (profile)
                     ++profile->shipChecks;
                 const auto& ship = ships[i];
@@ -303,7 +305,7 @@ SchedulingResult MissionScheduler::schedule(std::vector<Mission> missions,
                 }
             }
         };
-        consider(path, weights);
+        consider(path, missionWeights);
         if (winner == noShip) {
             // A lightweight feasibility fallback. It can miss routes between these extremes.
             for (const RouteWeights alternative : {RouteWeights{0, 1, 0}, RouteWeights{0, 0, 1}}) {

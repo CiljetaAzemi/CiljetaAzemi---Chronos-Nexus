@@ -1,4 +1,5 @@
 #include "CivilizationObjective.h"
+#include "../third_party/nlohmann/json.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -286,6 +287,145 @@ CivilizationMetrics CivilizationObjective::evaluateExpanded(const SimulationResu
         }
     m.score = 100 * weighted / m.applicableWeight;
     return m;
+}
+
+std::string CivilizationObjective::realizedReport(const SimulationResult& actual,
+    const InfrastructureOptimizationResult& construction,
+    const std::unordered_map<int, int>& population, double horizon) const {
+    using Json = nlohmann::json;
+    double people = 0, modeledPeople = 0, supportedPeople = 0;
+    double energyRequested = 0, energyUnserved = 0;
+    size_t energyAccounts = 0;
+    for (const auto& [location, resources] : actual.resourceOutcomes) {
+        if (const auto energy = resources.find(ResourceType::Energy); energy != resources.end()) {
+            ++energyAccounts;
+            energyRequested += energy->second.requested;
+            energyUnserved += energy->second.unserved;
+        }
+    }
+    for (const auto& [location, count] : population) {
+        if (count <= 0)
+            continue;
+        people += count;
+        const auto found = actual.resourceOutcomes.find(location);
+        if (found == actual.resourceOutcomes.end())
+            continue;
+        double deprivation = 0;
+        bool observed = false;
+        for (const auto& [resource, stock] : found->second) {
+            if ((essential(resource) || resource == ResourceType::Water) && stock.requested > 0) {
+                observed = true;
+                deprivation = std::max(deprivation, fraction(stock.unserved, stock.requested));
+            }
+        }
+        if (observed) {
+            modeledPeople += count;
+            supportedPeople += count * (1 - deprivation);
+        }
+    }
+    double demand = 0, served = 0, importanceTotal = 0, failedWeight = 0;
+    int due = 0, failures = 0;
+    for (const auto& mission : obligations) {
+        if (mission.deadline > horizon)
+            continue;
+        const double weight = std::max(1, mission.priority) * (1 + std::max(0.0, mission.importance));
+        ++due;
+        importanceTotal += weight;
+        demand += weight * mission.cargoAmount;
+        const auto status = actual.missionStatuses.find(mission.id);
+        if (status != actual.missionStatuses.end() && status->second == MissionStatus::Failed) {
+            ++failures;
+            failedWeight += weight;
+        }
+        const auto delivery = actual.deliveries.find(mission.id);
+        if (delivery != actual.deliveries.end() && delivery->second.arrival <= mission.deadline)
+            served += weight * std::clamp(delivery->second.amount, 0.0, mission.cargoAmount);
+    }
+    std::array<double, 3> development{};
+    Json completed = Json::array();
+    for (int id : construction.selectedInfrastructureIds) {
+        const auto time = actual.constructionCompletions.find(id);
+        if (time == actual.constructionCompletions.end() || time->second > horizon)
+            continue;
+        completed.push_back({{"id", id}, {"time", time->second}});
+        if (!model || horizon <= 0)
+            continue;
+        const auto project = model->projects.find(id);
+        if (project == model->projects.end())
+            continue;
+        for (size_t i = 0; i < development.size(); ++i)
+            if (model->reference[i] > 0)
+                development[i] += (project->second.development[i] / model->scale[i]) /
+                    model->reference[i] * std::clamp((horizon - time->second) / horizon, 0.0, 1.0);
+    }
+    const auto metrics = evaluate(actual, construction);
+    const double service = demand > 0 ? served / demand : 1;
+    const double failureRate = importanceTotal > 0 ? failedWeight / importanceTotal : 0;
+    const double survival = modeledPeople > 0 ? supportedPeople / modeledPeople : 0;
+    const double transport = boundedLoss(actual.transportationCost, cargoRef);
+    const double waste = boundedLoss(actual.waste, cargoRef + consumptionRef);
+    const double risk = boundedLoss(actual.risk, static_cast<double>(obligations.size()));
+    const double upper = 35 * survival + 25 * metrics.security + 10 * development[0] +
+        10 * development[1] + 5 * development[2] + 15 * service -
+        5 * transport - 3 * waste - 5 * failureRate - 4 * risk;
+    double recordedInitial = 0, introduced = 0, survivors = 0;
+    for (const auto& [location, cohort] : actual.populationOutcomes) {
+        recordedInitial += cohort.initial;
+        introduced += cohort.introduced;
+        survivors += cohort.expectedSurvivors;
+    }
+    const double atRisk = recordedInitial + introduced;
+    const std::optional<double> survivalEstimate = actual.deprivationMortalityPerDay && atRisk > 0
+        ? std::optional<double>(std::clamp(survivors / atRisk, 0.0, 1.0)) : std::nullopt;
+    std::optional<double> energyPenalty;
+    if (actual.modeledOperationalEnergy && actual.operationalEnergyReference) {
+        const double energy = *actual.modeledOperationalEnergy;
+        const double reference = *actual.operationalEnergyReference;
+        if (!actual.modeledStationaryEnergy)
+            energyPenalty = boundedLoss(energy, reference);
+        else if (energy > reference)
+            energyPenalty = 1 / (1 + reference / energy);
+        else {
+            const double ratio = energy / reference;
+            energyPenalty = ratio / (1 + ratio);
+        }
+    }
+    return Json{
+        {"model", "realized_supplement_v1"}, {"observed_population_survival_rate", nullptr},
+        {"modeled_population_survival_rate", modeledPeople > 0 ? Json(survival) : Json(nullptr)},
+        {"initial_population", people}, {"population_with_modeled_essential_demand", modeledPeople},
+        {"energy_accounts", energyAccounts},
+        {"energy_resource_requested", energyRequested}, {"energy_resource_unserved", energyUnserved},
+        {"energy_resource_consumed", std::max(0.0, energyRequested - energyUnserved)},
+        {"population_cohort_model", {{"initial", actual.populationOutcomes.empty() ? Json(nullptr) : Json(recordedInitial)},
+            {"introduced", introduced}, {"deprivation_mortality_per_day", actual.deprivationMortalityPerDay
+                ? Json(*actual.deprivationMortalityPerDay) : Json(nullptr)},
+            {"expected_survivors", survivalEstimate ? Json(survivors) : Json(nullptr)},
+            {"expected_survival_rate", survivalEstimate ? Json(*survivalEstimate) : Json(nullptr)}}},
+        {"infrastructure_energy_produced", actual.infrastructureEnergyProduced},
+        {"operational_energy_consumed", nullptr},
+        {"modeled_energy_scope", actual.modeledStationaryEnergy ? "flight_stationary_construction" :
+            actual.modeledFlightEnergy ? "flight_only" : "uncalibrated"},
+        {"modeled_flight_energy", actual.modeledFlightEnergy ? Json(*actual.modeledFlightEnergy) : Json(nullptr)},
+        {"modeled_stationary_energy", actual.modeledStationaryEnergy ? Json(*actual.modeledStationaryEnergy) : Json(nullptr)},
+        {"modeled_completed_construction_energy", actual.modeledStationaryEnergy
+            ? Json(actual.completedConstructionEnergy) : Json(nullptr)},
+        {"modeled_operational_energy_consumed", actual.modeledOperationalEnergy
+            ? Json(*actual.modeledOperationalEnergy) : Json(nullptr)},
+        {"modeled_operational_energy_reference", actual.operationalEnergyReference
+            ? Json(*actual.operationalEnergyReference) : Json(nullptr)},
+        {"modeled_operational_energy_penalty_normalized", energyPenalty ? Json(*energyPenalty) : Json(nullptr)},
+        {"scenario_modeled_score", survivalEstimate && energyPenalty
+            ? Json(upper + 35 * (*survivalEstimate - survival) - 3 * *energyPenalty) : Json(nullptr)},
+        {"due_external_missions", due},
+        {"failed_due_external_missions", failures}, {"weighted_failure_rate", failureRate},
+        {"importance_weighted_timely_service", service}, {"resource_security", metrics.security},
+        {"completed_projects", completed}, {"completion_adjusted_development_appraisals", development},
+        {"transport_penalty_normalized", transport}, {"waste_penalty_normalized", waste},
+        {"risk_penalty_normalized", risk},
+        {"conditional_score_before_energy_penalty", modeledPeople > 0 ? Json(upper) : Json(nullptr)},
+        {"conditional_score_after_energy_penalty_range", modeledPeople > 0 ? Json::array({upper - 3, upper}) : Json(nullptr)}
+    }.dump();
 }
 
 void CivilizationObjective::addUrgentObligation(const Mission& mission) {

@@ -182,6 +182,28 @@ void testInventoryAndCache() {
         compare();
         directed.addLocation(1000000000);
         compare();
+        {
+            CandidateRouteMemo memo(CandidateRouteMemo::Mode::All);
+            const auto firstPath = Dijkstra::findShortestPath(directed, 0, 3);
+            const auto reused = Dijkstra::findShortestPath(directed, 0, 3, {}, 0, &workspace);
+            require(memo.paths.hits == 1 && reused.routeIds == firstPath.routeIds &&
+                reused.totalCost == firstPath.totalCost && reused.nodesExplored == 0,
+                "Exact candidate routing must preserve the route without expanding nodes.");
+            require(!Dijkstra::findShortestPath(directed, 0, 3, {}, 21).found,
+                "A route cached for one cargo capacity cannot serve a larger load.");
+            const auto bounds = Dijkstra::candidateTimeBounds(directed, 3);
+            require(bounds == Dijkstra::candidateTimeBounds(directed, 3) && memo.bounds.hits == 1,
+                "Unchanged reverse bounds must be shared.");
+            auto changed = directed;
+            changed.blockRoute(13);
+            require(!Dijkstra::findShortestPath(changed, 0, 3).found &&
+                !Dijkstra::candidateTimeBounds(changed, 3)->time.contains(0) &&
+                Dijkstra::findShortestPath(directed, 0, 3).found,
+                "Diverging graph revisions must invalidate routes and bounds independently.");
+            const auto misses = memo.paths.misses;
+            require(!Dijkstra::findShortestPath(changed, 0, 3).found && memo.paths.misses == misses,
+                "An exact no-route result can be reused for the same revision.");
+        }
         PlanningBudget budget({10});
         budget.requestStop();
         bool cancelled = false;

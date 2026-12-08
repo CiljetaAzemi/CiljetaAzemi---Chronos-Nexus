@@ -42,12 +42,19 @@ def run(args):
         raise ValueError("Choose a fresh output directory separate from all reference runs.")
     executable = build / "ChronosNexus"
     output.mkdir(parents=True)
+    # The six-hour Extreme checkpoint needed 4.05 seconds for final replay.
+    # The engine makes only 75% of this reserve available to final work.
+    reserve_ms = 20000 if args.size == "extreme" and args.seconds >= 60 else 3000
+    saved = json.loads((resume / "configuration.json").read_text()) if resume else None
+    if saved:
+        reserve_ms = saved["reserve_ms"]
     configuration = {"size": args.size, "settings": CONFIGS[args.size],
-                     "memory_mib": 1024, "reserve_ms": 3000}
+                     "memory_mib": 1024, "reserve_ms": reserve_ms}
+    if getattr(args, "scalable_coordination", False):
+        configuration["scalable_coordination"] = True
     if getattr(args, "reconstruct_chains", False):
         configuration["reconstruct_chains"] = True
     if resume:
-        saved = json.loads((resume / "configuration.json").read_text())
         if saved != json.loads(json.dumps(configuration)):
             raise ValueError("Resume configuration differs from saved configuration.")
         binary = resume / "ChronosNexus"
@@ -90,13 +97,15 @@ def run(args):
     scenario, seed, strategy, objective = CONFIGS[args.size]
     command = [str(binary), "--benchmark", args.size, str(seed), "phase3",
                f"--scenario={scenario}", "--pruned-initial", "--memory-budget-mib=1024",
-               "--reserve-ms=3000", "--feasibility-aware-allocator", "--reverse-aid-bounds",
+               f"--reserve-ms={reserve_ms}", "--feasibility-aware-allocator", "--reverse-aid-bounds",
                "--trace-plan", "--evaluation-time-reference=28800", strategy, objective,
                f"--checkpoint={output / 'incumbent.json'}",
                f"--search-progress={output / 'progress.csv'}", "--report-seconds=15",
                f"--time-budget-ms={args.seconds * 1000}"]
     if args.size != "small":
         command.append("--progressive-initial")
+    if configuration.get("scalable_coordination"):
+        command.append("--scalable-coordination")
     if configuration.get("reconstruct_chains"):
         command.append("--reconstruct-chains")
     if resume:
@@ -119,7 +128,12 @@ def run(args):
                     process.kill()
                     code = process.wait()
     records = {}
+    realized_supplement = None
     with (output / "run.log").open() as log:
+        for line in log:
+            if line.startswith("REALIZED_SUPPLEMENT,"):
+                realized_supplement = json.loads(line.split(",", 1)[1])
+        log.seek(0)
         for row in csv.reader(log):
             if row and row[0] in {"ANYTIME", "ANYTIME_OUTCOME", "LONG_REALIZED_OVERALL",
                                   "INITIAL_PROFILE", "PROGRESSIVE_PROFILE", "RESULT",
@@ -137,6 +151,8 @@ def run(args):
     if status:
         summary.update(search_process_seconds=float(status[10]), peak_rss_bytes=int(status[11]),
                        stop_reason=status[12], stop_stage=status[13])
+    if realized_supplement is not None:
+        summary["realized_supplement"] = realized_supplement
     if outcome and "LONG_REALIZED_OVERALL" in records:
         summary["realized"]["experimental_overall"] = float(records["LONG_REALIZED_OVERALL"][0])
     if outcome and "ORIGINAL_OUTCOME" in records:
@@ -211,6 +227,7 @@ if __name__ == "__main__":
     parser.add_argument("--seconds", required=True, type=int)
     parser.add_argument("--resume-from")
     parser.add_argument("--reconstruct-chains", action="store_true")
+    parser.add_argument("--scalable-coordination", action="store_true")
     args = parser.parse_args()
     if not 5 <= args.seconds <= 28800:
         parser.error("Each segment must be between 5 and 28,800 seconds.")

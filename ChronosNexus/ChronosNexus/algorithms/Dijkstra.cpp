@@ -71,13 +71,46 @@ PathResult Dijkstra::findShortestPath(const GalaxyGraph& graph, int start,
     int destination, const RouteWeights& weights, double cargo, RouteSearchWorkspace* workspace) {
     if (!graph.hasLocation(destination))
         return {};
+    if (auto* memo = CandidateRouteMemo::forComponent(CandidateRouteMemo::Mode::Paths); memo && nonnegative(cargo) &&
+            nonnegative(weights.distance) && nonnegative(weights.fuel) && nonnegative(weights.time) &&
+            nonnegative(weights.risk) && nonnegative(weights.reliability)) {
+        PlanningBudget::checkpoint();
+        const auto key = CandidateRouteMemo::key(graph, start, destination, weights, cargo);
+        if (const auto* cached = memo->paths.find(key)) {
+            auto result = *cached;
+            result.nodesExplored = 0;
+            result.edgesExplored = 0;
+            return result;
+        }
+        auto result = findNearest(graph, start, [=](int node) { return node == destination; }, weights, cargo, workspace);
+        memo->paths.remember(key, result, CandidateRouteMemo::payload(result));
+        return result;
+    }
     return findNearest(graph, start, [=](int node) { return node == destination; }, weights, cargo, workspace);
+}
+
+std::shared_ptr<const TravelTimeBounds> Dijkstra::candidateTimeBounds(const GalaxyGraph& graph, int receiver) {
+    auto* memo = CandidateRouteMemo::active();
+    PlanningBudget::checkpoint();
+    if (!CandidateRouteMemo::canReuseBounds(graph))
+        return std::make_shared<const TravelTimeBounds>(reverseTimeBounds(graph.reversed(), receiver));
+    const CandidateRouteMemo::BoundKey key{graph.revision(), receiver};
+    if (const auto* found = memo->bounds.find(key))
+        return *found;
+    if (!memo->reversedGraph || memo->reversedRevision != graph.revision()) {
+        memo->reversedGraph = std::make_unique<GalaxyGraph>(graph.reversed());
+        memo->reversedRevision = graph.revision();
+    }
+    auto result = std::make_shared<const TravelTimeBounds>(reverseTimeBounds(*memo->reversedGraph, receiver));
+    memo->bounds.remember(key, result, result->time.size() * 48 + result->time.bucket_count() * sizeof(void*));
+    return result;
 }
 
 PathResult Dijkstra::findNearest(const GalaxyGraph& graph, int start,
     const std::function<bool(int)>& isDestination, const RouteWeights& weights, double cargo,
     RouteSearchWorkspace* workspace) {
     PathResult result;
+    PlanningBudget::RouteWork work;
     if (!nonnegative(weights.distance) || !nonnegative(weights.fuel) ||
         !nonnegative(weights.time) || !nonnegative(weights.risk) ||
         !nonnegative(weights.reliability) || !nonnegative(cargo) ||
@@ -116,6 +149,7 @@ PathResult Dijkstra::findNearest(const GalaxyGraph& graph, int start,
         if (cost != (dense ? workspace->labels[node].cost : distance.at(node)))
             continue;
         ++result.nodesExplored;
+        ++work.states;
         if (isDestination(node)) {
             destination = node;
             result.found = true;
@@ -126,6 +160,7 @@ PathResult Dijkstra::findNearest(const GalaxyGraph& graph, int start,
             if ((result.edgesExplored & 127) == 0)
                 PlanningBudget::checkpoint();
             ++result.edgesExplored;
+            ++work.edges;
             if (!usable(edge, cargo))
                 continue;
             const double next = cost + edgeCost(edge, weights);
@@ -163,6 +198,7 @@ PathResult Dijkstra::findNearest(const GalaxyGraph& graph, int start,
 
 TravelTimeBounds Dijkstra::reverseTimeBounds(const GalaxyGraph& reversed, int receiver, double maxTravelTime) {
     TravelTimeBounds result;
+    PlanningBudget::RouteWork work;
     if (!reversed.hasLocation(receiver))
         return result;
     using Item = std::pair<double, int>;
@@ -177,10 +213,12 @@ TravelTimeBounds Dijkstra::reverseTimeBounds(const GalaxyGraph& reversed, int re
         if (distance != result.time.at(location))
             continue;
         ++result.nodes;
+        ++work.states;
         for (const auto& edge : reversed.getRoutes(location)) {
             if ((result.edges & 127) == 0)
                 PlanningBudget::checkpoint();
             ++result.edges;
+            ++work.edges;
             if (!usable(edge, 0))
                 continue;
             const double next = std::max(distance, std::nextafter(distance + edge.maximumTime(), 0.0));

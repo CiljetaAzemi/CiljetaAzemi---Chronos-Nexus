@@ -98,7 +98,7 @@ std::optional<ScheduledMission> findAssignment(const Mission& mission,
         return std::nullopt;
     }
     const RouteWeights standard{0.02, 0.03, 0.5, 3.0, 2.0};
-    auto weights = previous ? previous->weights : standard;
+    auto weights = mission.routeWeights.value_or(previous ? previous->weights : standard);
     if (reconsiderRisk && weights.risk == 0)
         weights.risk = standard.risk;
     std::unordered_map<int, const Spacecraft*> pricedShips;
@@ -182,6 +182,7 @@ std::optional<ScheduledMission> findAssignment(const Mission& mission,
                 return true;
             };
             auto tryAt = [&](double departure) {
+                PlanningBudget::countState(PlanningBudget::StateVisit::Repair);
                 double arrival = 0;
                 double cargo = upper;
                 if (!feasibleAt(departure, cargo, arrival)) {

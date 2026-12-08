@@ -54,6 +54,8 @@ struct LongSearchOptions {
     bool progressive = false;
     bool reconstructChains = false;
     bool coordinatedSearch = false;
+    bool expandedCoordination = false, scalableCoordination = false;
+    bool diverseInfrastructure = false;
     double reportSeconds = 30;
     // Experimental coefficients for quality, time, memory and operational burden.
     std::array<double, 4> coefficients{1, .05, .05, .1};

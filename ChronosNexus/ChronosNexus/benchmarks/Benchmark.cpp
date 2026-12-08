@@ -16,6 +16,23 @@
 #include "../simulation/SimulationEngine.h"
 
 namespace {
+struct RoutingWorkReport {
+    const PlanningBudget::SearchWork& work;
+    const CandidateRouteMemo* memo;
+    ~RoutingWorkReport() {
+        std::cout << "TOTAL_ROUTING_WORK," << work.states << ',' << work.edges << ','
+            << work.constrainedStates << ',' << work.constrainedEdges << ',' << work.constrainedPruned << '\n';
+        std::cout << "PLANNER_STATE_VISITS," << work.planStatesStarted << ',' << work.planStatesCompleted
+            << ',' << work.constructionStates << ',' << work.assignmentStates << ',' << work.repairStates
+            << ',' << work.reconstructionStates << ',' << work.allocationStates << ',' << work.partialPlanStates << '\n';
+        if (memo)
+            std::cout << "CANDIDATE_ROUTE_CACHE," << memo->paths.hits << ',' << memo->paths.misses << ','
+                << memo->constrained.hits << ',' << memo->constrained.misses << ','
+                << memo->bounds.hits << ',' << memo->bounds.misses << ','
+                << memo->paths.peak + memo->constrained.peak + memo->bounds.peak << '\n';
+    }
+};
+
 InfrastructureOptimizationResult greedyInfrastructure(std::vector<Infrastructure> projects, int budget) {
     std::sort(projects.begin(), projects.end(), [](const auto& a, const auto& b) {
         const auto av = a.strategicValue / a.constructionCost;
@@ -63,12 +80,18 @@ int runBenchmark(int argc, char* argv[]) {
     const std::string mode = argc >= 5 ? argv[4] : "custom";
     const bool improve = mode == "phase2";
     const bool civilization = mode == "phase3";
+    const bool greedyControl = mode == "greedy-control";
     const bool inventoryMode = mode == "inventory" || mode == "inventory-uncached" || improve || civilization;
     if (mode != "custom" && mode != "earliest" && mode != "basic" &&
-        mode != "all-routes" && mode != "greedy-build" &&
+        mode != "all-routes" && mode != "greedy-build" && !greedyControl &&
         mode != "stress" && mode != "stress-all-routes" && !inventoryMode)
         throw std::invalid_argument("Unknown benchmark mode.");
-    bool trace = false, traceCandidates = false, reportCivilization = civilization;
+    bool trace = false, traceCandidates = false, reportCivilization = civilization || greedyControl;
+    bool diverseInfrastructure = false;
+    std::optional<double> deprivationHalfLife, energyPerFuel, energyReference, energyPerInventory;
+    using CacheMode = CandidateRouteMemo::Mode;
+    auto cacheMode = CacheMode::Off;
+    bool selectCacheBySize = false;
     std::optional<int> profileInitial;
     bool experimentalAllocator = false;
     bool feasibilityAwareAllocator = false;
@@ -141,6 +164,40 @@ int runBenchmark(int argc, char* argv[]) {
             search.progressive = true;
         else if (option == "--reconstruct-chains")
             search.reconstructChains = true;
+        else if (option == "--expanded-coordination" || option == "--scalable-coordination") {
+            search.scalableCoordination |= option == "--scalable-coordination";
+            search.expandedCoordination = true;
+            search.reconstructChains = true;
+        }
+        else if (option == "--diverse-infrastructure")
+            search.diverseInfrastructure = diverseInfrastructure = true;
+        else if (option.starts_with("--deprivation-half-life=") ||
+                 option.starts_with("--energy-per-fuel=") || option.starts_with("--energy-reference=") ||
+                 option.starts_with("--energy-per-inventory=")) {
+            const auto input = option.substr(option.find('=') + 1);
+            size_t parsed = 0;
+            const double value = std::stod(input, &parsed);
+            if (parsed != input.size() || !std::isfinite(value) || value <= 0)
+                throw std::invalid_argument("Reporting calibration must be positive and finite.");
+            if (option.starts_with("--deprivation-half-life="))
+                deprivationHalfLife = value;
+            else if (option.starts_with("--energy-per-fuel="))
+                energyPerFuel = value;
+            else if (option.starts_with("--energy-per-inventory="))
+                energyPerInventory = value;
+            else
+                energyReference = value;
+        }
+        else if (option == "--candidate-route-cache")
+            selectCacheBySize = true;
+        else if (option == "--candidate-route-cache=all")
+            cacheMode = CacheMode::All;
+        else if (option == "--candidate-route-cache=paths")
+            cacheMode = CacheMode::Paths;
+        else if (option == "--candidate-route-cache=constrained")
+            cacheMode = CacheMode::Constrained;
+        else if (option == "--candidate-route-cache=bounds")
+            cacheMode = CacheMode::Bounds;
         else if (option == "--trace-candidates")
             traceCandidates = true;
         else if (option == "--experimental-allocator")
@@ -187,8 +244,8 @@ int runBenchmark(int argc, char* argv[]) {
     const auto coefficients = CivilizationObjective::parseWeights(profile);
     if (expandedObjective && (!civilization || profile.find(',') != std::string::npos))
         throw std::invalid_argument("Expanded planning requires phase3 and a named objective profile.");
-    if (limits.enabled() && !civilization)
-        throw std::invalid_argument("Computational budgets require phase3.");
+    if (limits.enabled() && !civilization && !greedyControl)
+        throw std::invalid_argument("Computational budgets require phase3 or greedy-control.");
     if (longSearch && (!civilization || limits.seconds <= 0 || (search.resume && search.checkpoint.empty())))
         throw std::invalid_argument("Long search requires phase3, a time budget, and a checkpoint for resume.");
     if (search.progressive && (!longSearch || search.exactHybrid))
@@ -222,18 +279,52 @@ int runBenchmark(int argc, char* argv[]) {
             identity << ",chain-reconstruction-v7";
         if (search.coordinatedSearch)
             identity << ",coordinated-v2";
+        if (search.expandedCoordination)
+            identity << ",expanded-coordination-v4";
+        if (search.scalableCoordination)
+            identity << ",scalable-coordination-v5";
+        if (diverseInfrastructure)
+            identity << ",diverse-infrastructure-v1";
         if (welfarePriority)
             identity << (protectedWelfare ? ",protected-welfare-v1" : ",welfare-v1");
         search.identity = identity.str();
     }
 
     PlanningBudget clock(limits);
+    if (energyPerFuel.has_value() != energyReference.has_value())
+        throw std::invalid_argument("Energy reporting requires both conversion and reference.");
+    if (energyPerInventory && !energyPerFuel)
+        throw std::invalid_argument("Inventory energy reporting requires flight calibration.");
+    if (selectCacheBySize && cacheMode != CacheMode::Off)
+        throw std::invalid_argument("Choose either the size-aware routing cache or one ablation mode.");
+    const bool timedSmall = size.missions <= 50 && longSearch && limits.seconds > 0;
+    const bool fixedMedium = size.missions > 50 && size.missions <= 500 &&
+        !longSearch && limits.seconds == 0;
+    if (selectCacheBySize && (timedSmall || fixedMedium))
+        cacheMode = CacheMode::Paths;
+    if (size.missions >= 5000)
+        cacheMode = CacheMode::Off;
+    CandidateRouteMemo memo(cacheMode);
+    const PlanningBudget::RoutingMeasurement measurement;
+    const RoutingWorkReport totalWork{measurement.work, cacheMode != CacheMode::Off ? &memo : nullptr};
     benchmark::Measurements measurements;
     std::cout << "Dataset " << name << ", seed " << seed << ", mode " << mode << ": "
               << size.planets << " planets, " << size.routes << " routes, " << size.missions
               << " input missions\n";
     measurements.report("generation", 0, 0, true);
+    clock.stage("generation");
     auto data = benchmark::generate(size, seed);
+    if (deprivationHalfLife) {
+        const double hazard = std::log(2.0) / *deprivationHalfLife;
+        if (!std::isfinite(hazard))
+            throw std::invalid_argument("Deprivation half-life is too small.");
+        data.deprivationMortalityPerDay = hazard;
+    }
+    data.operationalEnergyPerFuel = energyPerFuel;
+    data.operationalEnergyReference = energyReference;
+    data.inventoryEnergyConversion = energyPerInventory;
+    if (diverseInfrastructure)
+        benchmark::diversifyInfrastructure(data);
     const double generationSeconds = clock.elapsed();
     if (scenario == "dynamic") {
         Event request;
@@ -295,7 +386,7 @@ int runBenchmark(int argc, char* argv[]) {
     }
 
     const RouteWeights weights{0.02, 0.03, 0.5, 3.0, 2.0};
-    if (limits.enabled()) {
+    if (limits.enabled() && !greedyControl) {
         std::cout << "INPUT_TIMING," << generationSeconds << ',' << clock.elapsed() << std::endl;
         const auto result = CivilizationPlanner::anytime(data, legacy, expanded, objective, colonies,
             budget, 30, weights, {}, clock, feasibilityAwareAllocator, indexedAid, reverseAidBounds, [&] {
@@ -337,6 +428,8 @@ int runBenchmark(int argc, char* argv[]) {
                     return status != actual.missionStatuses.end() && status->second == MissionStatus::Completed;
                 });
             std::cout << "ORIGINAL_OUTCOME," << originalCompleted << ',' << data.missions.size() << '\n';
+            std::cout << "REALIZED_SUPPLEMENT," << next.realizedReport(actual,
+                result.plan.construction, data.populationByLocation(), 30) << '\n';
             std::cout << "ANYTIME_OUTCOME," << a.score << ',' << b.score << ',' << actual.completed << ','
                       << actual.failed << ',' << (expandedObjective ? b.service : a.service) << ','
                       << a.criticalEndingShortage << ',' << actual.remainingShortage << ',' << actual.stockoutAmount
@@ -367,7 +460,7 @@ int runBenchmark(int argc, char* argv[]) {
         return 0;
     }
     measurements.report("allocation", 0, 0, true);
-    auto allocation = feasibilityAwareAllocator ? AllocationResult{} : mode == "basic" ? ResourceAllocator::allocate(data.aidDemands) :
+    auto allocation = feasibilityAwareAllocator ? AllocationResult{} : (mode == "basic" || greedyControl) ? ResourceAllocator::allocate(data.aidDemands) :
         ResourceAllocator::allocateWithRoutes(data.aidDemands, data.graph, weights,
             [&](size_t count) { measurements.report("allocation", count, 0); }, experimentalAllocator);
     auto aid = LogisticsPlanner::createMissions(allocation, data.aidDemands,
@@ -383,7 +476,7 @@ int runBenchmark(int argc, char* argv[]) {
     const InventoryPlanningInput planning{data.inventory, data.aidDemands, aid, mode != "inventory-uncached"};
     auto schedule = MissionScheduler::schedule(data.missions, data.ships, data.graph,
         weights, mode == "earliest", [&](size_t count) { measurements.report("scheduling", 0, count); },
-        inventoryMode ? &planning : nullptr, civilization);
+        (inventoryMode || greedyControl) ? &planning : nullptr, civilization || greedyControl);
     if (improve) {
         measurements.report("local-search", 0, 0, true);
         schedule = PlanImprover::improve(std::move(schedule), data.missions, data.ships,
@@ -467,23 +560,19 @@ int runBenchmark(int argc, char* argv[]) {
     measurements.report("infrastructure", 0, 0, true);
     const auto buildStarted = benchmark::Clock::now();
     const auto construction = civilization ? selected.construction :
-        mode == "greedy-build" ? greedyInfrastructure(data.projects, budget) :
+        (mode == "greedy-build" || greedyControl) ? greedyInfrastructure(data.projects, budget) :
         InfrastructureOptimizer::optimize(data.projects, budget);
     const double infrastructureSeconds = std::chrono::duration<double>(benchmark::Clock::now() - buildStarted).count();
-    for (int id : construction.selectedInfrastructureIds) {
-        const auto& project = data.projects.at(id);
-        Event event;
-        event.eventType = EventType::ConstructionCompleted;
-        event.affectedObjectType = AffectedObjectType::Planet;
-        event.affectedObjectId = project.locationId;
-        event.eventTime = project.constructionTime;
-        event.severity = project.resourceImpact.at(ResourceType::Food);
-        data.events.push_back(event);
-    }
+    const auto constructionEvents = CivilizationPlanner::constructionEvents(data.projects, construction);
+    data.events.insert(data.events.end(), constructionEvents.begin(), constructionEvents.end());
     if (mode == "stress" || mode == "stress-all-routes")
         addStressClosures(schedule, data.events);
     measurements.report("simulation", 0, 0, true);
-    const SimulationObjective scoring{objective, construction};
+    if (greedyControl)
+        clock.finalWork();
+    const auto population = data.populationByLocation();
+    const SimulationObjective scoring{objective, construction, &population, data.deprivationMortalityPerDay,
+        data.operationalEnergyPerFuel, data.operationalEnergyReference, data.inventoryEnergyConversion};
     const auto actual = SimulationEngine::run(data.graph, data.inventory, data.missions, data.ships,
         schedule, data.events, [&](size_t count) { measurements.report("simulation", 0, count); },
         mode == "all-routes" || mode == "stress-all-routes", 30, nullptr, &scoring);
@@ -518,6 +607,14 @@ int runBenchmark(int argc, char* argv[]) {
         }
         const auto oldScore = realizedLegacy.evaluate(actual, construction);
         const auto newScore = realizedExpanded.evaluate(actual, construction);
+        if (greedyControl) {
+            const auto originals = std::count_if(data.missions.begin(), data.missions.begin() + size.missions,
+                [&](const Mission& mission) { return actual.missionStatuses.at(mission.id) == MissionStatus::Completed; });
+            std::cout << "GREEDY_CONTROL," << clock.elapsed() << ',' << clock.peakBytes()
+                << ',' << originals << ',' << newScore.score << '\n';
+        }
+        std::cout << "REALIZED_SUPPLEMENT," << realizedExpanded.realizedReport(actual,
+            construction, data.populationByLocation(), 30) << '\n';
         const auto& m = expandedObjective ? newScore : oldScore;
         std::unordered_set<int> assigned;
         for (const auto& row : schedule.scheduled)

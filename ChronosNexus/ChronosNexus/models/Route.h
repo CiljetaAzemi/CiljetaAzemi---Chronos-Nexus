@@ -1,4 +1,12 @@
 #pragma once
+
+struct RouteWeights {
+    double distance = 1.0;
+    double fuel = 0.0;
+    double time = 0.0;
+    double risk = 0.0;
+    double reliability = 0.0;
+};
 #include <optional>
 
 class Route {

@@ -2,6 +2,7 @@
 #include "../benchmarks/DatasetGenerator.h"
 #include "../algorithms/LogisticsPlanner.h"
 #include "../algorithms/PlanImprover.h"
+#include "../algorithms/PlanningBudget.h"
 #include "../simulation/SimulationEngine.h"
 #include <algorithm>
 #include <cmath>
@@ -9,6 +10,17 @@
 
 namespace regression {
 void testStressScenarios() {
+    {
+        PlanningBudget clock({60, 0, 2});
+        clock.requestStop();
+        bool interrupted = false;
+        try {
+            static_cast<void>(benchmark::generate(benchmark::dimensions("extreme"), 42));
+        } catch (const PlanningBudget::Interrupted&) {
+            interrupted = true;
+        }
+        require(interrupted, "Dataset generation must honor cancellation before allocating its graph.");
+    }
     for (const std::string scenario : {"scarce_sparse", "donor_production_cut"}) {
         auto data = benchmark::generate(benchmark::dimensions("medium"), 42);
         data.events.clear();

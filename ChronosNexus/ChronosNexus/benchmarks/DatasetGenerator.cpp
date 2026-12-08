@@ -1,6 +1,8 @@
 #include "DatasetGenerator.h"
+#include "../algorithms/PlanningBudget.h"
 #include <algorithm>
 #include <random>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -14,12 +16,15 @@ Size dimensions(const std::string& name) {
 }
 
 Scenario generate(Size size, unsigned seed) {
+    PlanningBudget::checkpoint();
     std::mt19937 random(seed);
     auto draw = [&](unsigned limit) { return static_cast<int>(random() % limit); };
     Scenario data;
     data.planets.reserve(size.planets);
     data.inventory.reserve(size.planets * 2);
     for (int i = 0; i < size.planets; ++i) {
+        if (i % 256 == 0)
+            PlanningBudget::checkpoint();
         Planet planet{};
         planet.id = i;
         planet.population = 1000 + draw(100000);
@@ -74,6 +79,8 @@ Scenario generate(Size size, unsigned seed) {
     }
 
     auto connect = [&](int id, int from, int to, bool wormhole) {
+        if (id % 256 == 0)
+            PlanningBudget::checkpoint();
         Route route{};
         route.id = id;
         route.from = from;
@@ -122,6 +129,8 @@ Scenario generate(Size size, unsigned seed) {
         data.ships.push_back(ship);
     };
     for (int i = 0; i < size.missions; ++i) {
+        if (i % 256 == 0)
+            PlanningBudget::checkpoint();
         Mission mission;
         mission.id = i;
         mission.origin = draw(size.planets);
@@ -173,6 +182,46 @@ Scenario generate(Size size, unsigned seed) {
         }
         data.events.push_back(e);
     }
+    PlanningBudget::checkpoint();
     return data;
+}
+
+void diversifyInfrastructure(Scenario& data) {
+    // Run after generation. No random draws or mutations of legacy routes,
+    // missions, fleets, or event streams are needed.
+    std::set<std::pair<int, ResourceType>> existing;
+    for (size_t i = 0; i < data.inventory.size(); ++i) {
+        if (i % 256 == 0)
+            PlanningBudget::checkpoint();
+        const auto& account = data.inventory[i];
+        existing.emplace(account.planetId, account.type);
+    }
+    const auto addAccount = [&](int location, ResourceType type) {
+        if (existing.emplace(location, type).second)
+            data.inventory.push_back({location, 3, 8, 4, type, 0, .5, 50});
+    };
+    for (size_t i = 0; i < data.projects.size(); ++i) {
+        auto& p = data.projects[i];
+        p.type = static_cast<InfrastructureType>(i % 8);
+        p.resourceImpact.clear();
+        p.locationId = data.colonies[(i / 8) % data.colonies.size()].id;
+        p.constructionCost = 4 + static_cast<int>(i % 8);
+        p.constructionTime = 1 + static_cast<int>(i % 5);
+        p.development = {};
+        const auto produce = [&](ResourceType type, double rate) {
+            addAccount(p.locationId, type);
+            p.resourceImpact.emplace(type, rate);
+        };
+        switch (p.type) {
+            case InfrastructureType::EnergyPlant: produce(ResourceType::Energy, 1); p.development[0] = 2; break;
+            case InfrastructureType::Farm: produce(ResourceType::Food, 1.5); p.development[0] = 2; break;
+            case InfrastructureType::Hospital: produce(ResourceType::Medicine, 1); p.development[2] = 1; break;
+            case InfrastructureType::Factory: produce(ResourceType::ConstructionMaterials, 1); p.development[0] = 3; break;
+            case InfrastructureType::DefenseSystem: p.development[2] = 1; break; // Declared defense support.
+            case InfrastructureType::ResearchStation: p.development[1] = 4; break;
+            case InfrastructureType::Spaceport: p.development[2] = 3; break;
+            case InfrastructureType::MiningFacility: produce(ResourceType::RareMinerals, 1); p.development[0] = 2; break;
+        }
+    }
 }
 }

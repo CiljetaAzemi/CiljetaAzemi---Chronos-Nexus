@@ -29,6 +29,10 @@ struct Scenario {
     std::vector<Infrastructure> projects;
     std::vector<Event> events;
     long long population = 0;
+    std::optional<double> deprivationMortalityPerDay;
+    std::optional<double> operationalEnergyPerFuel;
+    std::optional<double> operationalEnergyReference;
+    std::optional<double> inventoryEnergyConversion;
 
     std::unordered_map<int, int> populationByLocation() const {
         std::unordered_map<int, int> people;
@@ -42,4 +46,5 @@ struct Scenario {
 
 Size dimensions(const std::string& name);
 Scenario generate(Size size, unsigned seed);
+void diversifyInfrastructure(Scenario& data);
 }

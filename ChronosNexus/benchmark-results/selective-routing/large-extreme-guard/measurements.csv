@@ -1,0 +1,5 @@
+size,seed,scenario,regime,mode,completed,expanded,critical_ending,unmet,fuel,critical_unserved,planning_complete,simulated,candidates,accepted,seconds,peak_bytes,states,arcs,path_hits,path_misses,constrained_hits,constrained_misses,bound_hits,bound_misses,cache_charge,exit,wall_seconds,watchdog
+extreme,20271121,standard,timed,off,3713,74.478984457,17500,132900.36,77050.58,0,0,1,28,13,40.680056,852197376,25674722,254578870,,,,,,,,0,40.9370498,False
+extreme,20271121,standard,timed,selective,3719,74.4845904363,17500,132900.36,77651.54,0,0,1,28,12,40.6797413,781991936,26876148,266503695,,,,,,,,0,40.9325295,False
+large,20271119,dynamic,timed,off,2050,77.2471221299,1027.37962963,2718.70019668,121413.57,0,0,1,285,18,27.1506124,120786944,27706797,271714358,,,,,,,,0,27.2479515,False
+large,20271119,dynamic,timed,selective,2050,77.2471221299,1027.37962963,2718.70019668,121413.57,0,0,1,290,18,27.150287,121356288,27763092,272235870,,,,,,,,0,27.2365199,False

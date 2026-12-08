@@ -16,7 +16,7 @@
 #include <unordered_set>
 
 namespace {
-enum class ActionType { Event, Forecast, Arrival, RepositionArrival, RepositionDeparture, Departure };
+enum class ActionType { Event, OutageEnd, Forecast, Arrival, RepositionArrival, RepositionDeparture, Departure };
 
 struct Action {
     double time;
@@ -42,9 +42,15 @@ struct Balance {
     double storage = 1e30;
     double updatedAt = 0;
     double unserved = 0;
+    unsigned outages = 0;
+    double facilityEnergyRate = 0;
+    double requestedAdjustment = 0;
 
+    double productionRate() const { return outages ? 0 : production; }
     void advance(double now, SimulationResult& result) {
-        const double next = stock + (production - consumption) * (now - updatedAt);
+        const double next = stock + (productionRate() - consumption) * (now - updatedAt);
+        if (!outages && facilityEnergyRate > 0)
+            result.infrastructureEnergyProduced += facilityEnergyRate * (now - updatedAt);
         result.waste += std::max(0.0, next - storage);
         const double missed = std::max(0.0, -next);
         result.stockoutAmount += missed;
@@ -73,6 +79,29 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
         return *changedGraph;
     };
     std::unordered_map<int, std::unordered_map<ResourceType, Balance>> balances;
+    if (scoring && scoring->population && (scoring->deprivationMortalityPerDay ||
+        std::any_of(events.begin(), events.end(), [](const Event& event) { return event.populationAdded > 0; }))) {
+        result.deprivationMortalityPerDay = scoring->deprivationMortalityPerDay;
+        for (const auto& [location, count] : *scoring->population)
+            result.populationOutcomes.emplace(location, SimulationResult::PopulationOutcome{
+                static_cast<double>(count), 0, static_cast<double>(count)});
+    }
+    std::unordered_map<int, double> chargedExposure;
+    const auto updatePopulation = [&](int location) {
+        const auto pop = result.populationOutcomes.find(location);
+        const auto stocks = balances.find(location);
+        if (!result.deprivationMortalityPerDay || pop == result.populationOutcomes.end() ||
+            stocks == balances.end())
+            return;
+        double exposure = 0;
+        for (const auto type : {ResourceType::Food, ResourceType::Water, ResourceType::Medicine})
+            if (const auto it = stocks->second.find(type); it != stocks->second.end() && it->second.consumption > 0)
+                exposure += it->second.unserved / it->second.consumption;
+        auto& charged = chargedExposure[location];
+        if (*result.deprivationMortalityPerDay > 0 && exposure > charged)
+            pop->second.expectedSurvivors *= std::exp(-*result.deprivationMortalityPerDay * (exposure - charged));
+        charged = exposure;
+    };
     for (const auto& p : planets) {
         PlanningBudget::checkpoint();
         if (!std::isfinite(p.available) || !std::isfinite(p.required) ||
@@ -132,14 +161,15 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
     auto accountAtNow = [&](const Key& key) {
         const auto& stock = balances.at(key.first).at(key.second);
         const double available = std::clamp(stock.stock +
-            (stock.production - stock.consumption) * (now - stock.updatedAt), 0.0, stock.storage);
+            (stock.productionRate() - stock.consumption) * (now - stock.updatedAt), 0.0, stock.storage);
         return ResourceDemand{key.first, available, stock.target, 0, key.second,
-            stock.production, stock.consumption, stock.storage};
+            stock.productionRate(), stock.consumption, stock.storage};
     };
     std::map<Key, std::vector<const Event*>> futureSupply;
+    std::map<Key, std::multiset<double>> activeOutageEnds;
     if (knownSupplyEvents)
         for (const auto& event : *knownSupplyEvents)
-            if (std::isfinite(event.eventTime) && std::isfinite(event.severity) &&
+            if (!event.constructionCompletionOnly && std::isfinite(event.eventTime) && std::isfinite(event.severity) &&
                 (event.eventType == EventType::ResourceProductionDecrease ||
                     event.eventType == EventType::ConstructionCompleted))
                 futureSupply[{event.affectedObjectId, event.resourceType}].push_back(&event);
@@ -155,7 +185,34 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             initial.push_back(accountAtNow(key));
         InventoryReservations inventory(initial);
         for (const auto& account : initial) {
-            const auto it = futureSupply.find({account.planetId, account.type});
+            const Key key{account.planetId, account.type};
+            const auto it = futureSupply.find(key);
+            const auto outage = activeOutageEnds.find(key);
+            if (outage != activeOutageEnds.end() && !outage->second.empty()) {
+                // The known end of the last active outage restores base production.
+                const double restoredAt = *outage->second.rbegin();
+                double base = balances.at(key.first).at(key.second).production;
+                if (it != futureSupply.end())
+                    for (const auto* event : it->second) {
+                        if (event->eventTime <= now || event->eventTime > restoredAt)
+                            continue;
+                        base = event->eventType == EventType::ConstructionCompleted
+                            ? base + std::max(0.0, event->severity)
+                            : base * (1 - std::clamp(event->severity, 0.0, 1.0));
+                    }
+                inventory.addRateChange(key.first, key.second, restoredAt - now, base);
+                if (it != futureSupply.end())
+                    for (const auto* event : it->second) {
+                        if (event->eventTime <= restoredAt)
+                            continue;
+                        const double next = event->eventType == EventType::ConstructionCompleted
+                            ? base + std::max(0.0, event->severity)
+                            : base * (1 - std::clamp(event->severity, 0.0, 1.0));
+                        inventory.addRateChange(key.first, key.second, event->eventTime - now, next - base);
+                        base = next;
+                    }
+                continue;
+            }
             if (it == futureSupply.end())
                 continue;
             double production = account.production;
@@ -464,6 +521,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                         continue;
                     if (allocationNetwork) {
                         ++result.allocationWork.attempted;
+                        PlanningBudget::countState(PlanningBudget::StateVisit::Allocation);
                         result.allocationWork.proposedCargo += job.cargoAmount;
                     }
                     auto replacement = findReplacement(job, nullptr, {}, &search, &inventory);
@@ -632,7 +690,7 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             forecast.stockoutAmount = result.stockoutAmount;
             for (const auto& [location, type] : accounts) {
                 const auto& stock = balances.at(location).at(type);
-                const double raw = stock.stock + (stock.production - stock.consumption) * (now - stock.updatedAt);
+                const double raw = stock.stock + (stock.productionRate() - stock.consumption) * (now - stock.updatedAt);
                 const double unserved = std::max(0.0, -raw);
                 forecast.resourceOutcomes[location][type] = {0, stock.unserved + unserved};
                 forecast.stockoutAmount += unserved;
@@ -740,11 +798,82 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             refresh.clear();
             continue;
         }
+        if (action.type == ActionType::OutageEnd) {
+            const auto& event = events[action.index];
+            auto& stock = balances.at(event.affectedObjectId).at(event.resourceType);
+            stock.advance(now, result);
+            --stock.outages;
+            auto& ends = activeOutageEnds.at({event.affectedObjectId, event.resourceType});
+            ends.erase(ends.find(now));
+            if (ends.empty())
+                activeOutageEnds.erase({event.affectedObjectId, event.resourceType});
+            if (knownSupplyEvents && now <= minimumHorizon) {
+                if (refresh.empty())
+                    queue.push({now, ActionType::Forecast, action.index});
+                refresh.emplace(event.affectedObjectId, event.resourceType);
+            }
+            continue;
+        }
         if (action.type == ActionType::Event) {
             const auto& event = events[action.index];
             const auto id = event.affectedObjectId;
             bool applied = false;
             switch (event.eventType) {
+            case EventType::NewColonyDiscovered: {
+                if (id < 0 || active().hasLocation(id) || !std::isfinite(event.populationAdded) ||
+                    event.populationAdded < 0)
+                    break;
+                writableGraph().addLocation(id);
+                auto& stocks = balances[id];
+                for (const auto& account : event.discoveredStock)
+                    stocks.emplace(account.resource, Balance{account.stock, account.target,
+                        account.production, account.consumption, account.storage, now, 0, 0, 0,
+                        -account.consumption * now});
+                for (const auto& route : event.discoveredRoutes)
+                    writableGraph().addRoute(route);
+                result.populationOutcomes.emplace(id, SimulationResult::PopulationOutcome{
+                    0, event.populationAdded, event.populationAdded});
+                if (knownSupplyEvents && now <= minimumHorizon && !stocks.empty()) {
+                    if (refresh.empty())
+                        queue.push({now, ActionType::Forecast, action.index});
+                    for (const auto& [type, stock] : stocks)
+                        refresh.emplace(id, type);
+                }
+                applied = true;
+                break;
+            }
+            case EventType::PopulationIncrease: {
+                if (!active().hasLocation(id) || !std::isfinite(event.populationAdded) || event.populationAdded <= 0)
+                    break;
+                if (const auto stocks = balances.find(id); stocks != balances.end())
+                    for (auto& [type, stock] : stocks->second)
+                        stock.advance(now, result);
+                updatePopulation(id);
+                auto& population = result.populationOutcomes[id];
+                population.introduced += event.populationAdded;
+                population.expectedSurvivors += event.populationAdded;
+                applied = true;
+                break;
+            }
+            case EventType::ResourceUnavailable: {
+                const auto location = balances.find(id);
+                if (location == balances.end() || !location->second.contains(event.resourceType) ||
+                    !std::isfinite(event.duration) || event.duration <= 0 || !std::isfinite(now + event.duration) ||
+                    now + event.duration <= now)
+                    break;
+                auto& stock = location->second.at(event.resourceType);
+                stock.advance(now, result);
+                ++stock.outages;
+                activeOutageEnds[{id, event.resourceType}].insert(now + event.duration);
+                queue.push({now + event.duration, ActionType::OutageEnd, action.index});
+                if (knownSupplyEvents && now <= minimumHorizon) {
+                    if (refresh.empty())
+                        queue.push({now, ActionType::Forecast, action.index});
+                    refresh.emplace(id, event.resourceType);
+                }
+                applied = true;
+                break;
+            }
             case EventType::RouteBlocked:
             case EventType::WormholeCollapse:
             case EventType::PirateBlockade:
@@ -814,6 +943,23 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                 break;
             case EventType::ResourceProductionDecrease:
             case EventType::ConstructionCompleted: {
+                if (event.eventType == EventType::ConstructionCompleted && event.constructionProjectId &&
+                    result.constructionCompletions.emplace(*event.constructionProjectId, now).second) {
+                    result.completedConstructionEnergy += event.constructionEnergy;
+                    if (event.populationAdded > 0) {
+                        if (const auto stocks = balances.find(id); stocks != balances.end())
+                            for (auto& [type, stock] : stocks->second)
+                                stock.advance(now, result);
+                        updatePopulation(id);
+                        auto& population = result.populationOutcomes[id];
+                        population.introduced += event.populationAdded;
+                        population.expectedSurvivors += event.populationAdded;
+                    }
+                }
+                if (event.constructionCompletionOnly) {
+                    applied = true;
+                    break;
+                }
                 const auto location = balances.find(id);
                 if (location == balances.end())
                     break;
@@ -822,10 +968,15 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
                     break;
                 auto& b = resource->second;
                 b.advance(now, result);
-                if (event.eventType == EventType::ConstructionCompleted)
+                if (event.eventType == EventType::ConstructionCompleted) {
                     b.production += std::max(0.0, event.severity);
-                else
-                    b.production *= 1 - std::clamp(event.severity, 0.0, 1.0);
+                    if (event.resourceType == ResourceType::Energy)
+                        b.facilityEnergyRate += std::max(0.0, event.severity);
+                } else {
+                    const double remaining = 1 - std::clamp(event.severity, 0.0, 1.0);
+                    b.production *= remaining;
+                    b.facilityEnergyRate *= remaining;
+                }
                 if (knownSupplyEvents && now <= minimumHorizon) {
                     if (refresh.empty())
                         queue.push({now, ActionType::Forecast, action.index});
@@ -976,7 +1127,8 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             ++result.replans;
             const auto start = std::chrono::steady_clock::now();
             bool found = false;
-            for (const auto& weights : {entry.weights, RouteWeights{0, 1, 0}, RouteWeights{0, 0, 1}}) {
+            for (const auto& weights : {mission.routeWeights.value_or(entry.weights),
+                RouteWeights{0, 1, 0}, RouteWeights{0, 0, 1}}) {
                 const auto alternative = Dijkstra::findShortestPath(active(), mission.origin,
                     mission.destination, weights, mission.cargoAmount);
                 result.nodesExplored += alternative.nodesExplored;
@@ -1018,10 +1170,30 @@ SimulationResult SimulationEngine::run(const GalaxyGraph& galaxy,
             result.finalResources[location] += stock.stock;
             const double shortage = std::max(0.0, stock.target - stock.stock);
             result.remainingShortage += shortage;
-            result.resourceOutcomes[location][type] = {shortage, stock.unserved};
+            result.resourceOutcomes[location][type] = {shortage, stock.unserved,
+                stock.consumption * now + stock.requestedAdjustment};
         }
+        updatePopulation(location);
     }
     if (progress)
         progress(static_cast<size_t>(result.completed + result.failed));
+    if (scoring && scoring->operationalEnergyPerFuel) {
+        const double flight = result.fuel * *scoring->operationalEnergyPerFuel;
+        double energy = flight;
+        if (scoring->inventoryEnergyConversion) {
+            double served = 0;
+            for (const auto& [location, stocks] : result.resourceOutcomes)
+                if (const auto it = stocks.find(ResourceType::Energy); it != stocks.end())
+                    served += std::max(0.0, it->second.requested - it->second.unserved);
+            result.modeledStationaryEnergy = served * *scoring->inventoryEnergyConversion;
+            energy += *result.modeledStationaryEnergy + result.completedConstructionEnergy;
+        }
+        if (std::isfinite(energy)) {
+            result.modeledOperationalEnergy = energy;
+            result.modeledFlightEnergy = flight;
+            result.operationalEnergyReference = scoring->operationalEnergyReference;
+        } else
+            result.modeledStationaryEnergy.reset();
+    }
     return result;
 }

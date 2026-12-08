@@ -52,6 +52,7 @@ bool dominates(const Label& a, const Label& b) {
 std::vector<PathResult> constrainedRoutes(const GalaxyGraph& graph, const Mission& mission,
     const Spacecraft& ship, const RouteWeights& weights, SchedulingResult& stats) {
     std::vector<PathResult> result;
+    PlanningBudget::RouteWork work(true);
     if (!graph.hasLocation(mission.origin) || !graph.hasLocation(mission.destination) ||
         ship.currentLocation != mission.origin || ship.speed <= 0 ||
         ship.maxCargoCapacity < std::max(mission.cargoAmount, mission.requirements.minCargoCapacity) ||
@@ -60,6 +61,20 @@ std::vector<PathResult> constrainedRoutes(const GalaxyGraph& graph, const Missio
         ship.availableAt > mission.deadline)
         return result;
     const double timeLimit = (mission.deadline - ship.availableAt) * ship.speed;
+    auto* memo = CandidateRouteMemo::forComponent(CandidateRouteMemo::Mode::Constrained);
+    if (!std::isfinite(mission.cargoAmount) || !std::isfinite(ship.currentFuel) ||
+        !std::isfinite(timeLimit) || !std::isfinite(weights.distance) ||
+        !std::isfinite(weights.fuel) || !std::isfinite(weights.time) ||
+        !std::isfinite(weights.risk) || !std::isfinite(weights.reliability))
+        memo = nullptr;
+    const CandidateRouteMemo::ConstrainedKey key{
+        CandidateRouteMemo::key(graph, mission.origin, mission.destination, weights, mission.cargoAmount),
+        ship.currentFuel, timeLimit};
+    if (memo) {
+        PlanningBudget::checkpoint();
+        if (const auto* cached = memo->constrained.find(key))
+            return *cached;
+    }
     std::vector<Label> labels{{mission.origin, {}, 0, 0, 0}};
     std::unordered_map<int, std::vector<size_t>> frontier;
     frontier[mission.origin].push_back(0);
@@ -78,6 +93,7 @@ std::vector<PathResult> constrainedRoutes(const GalaxyGraph& graph, const Missio
         ++expanded;
         ++stats.nodesExplored;
         ++stats.constrainedStatesExpanded;
+        ++work.states;
         if (current.vertex == mission.destination) {
             PathResult path;
             path.found = true;
@@ -98,8 +114,10 @@ std::vector<PathResult> constrainedRoutes(const GalaxyGraph& graph, const Missio
                 break;
             ++arcs;
             ++stats.searchArcs;
+            ++work.edges;
             if (!Dijkstra::usable(edge, mission.cargoAmount)) {
                 ++stats.prunedArcs;
+                ++work.pruned;
                 continue;
             }
             Label next{edge.to, current.metrics, current.cost, index, edge.id};
@@ -108,17 +126,20 @@ std::vector<PathResult> constrainedRoutes(const GalaxyGraph& graph, const Missio
             if (!std::isfinite(next.cost) || !std::isfinite(next.metrics.distance) ||
                 next.metrics.fuel > ship.currentFuel || next.metrics.time > timeLimit) {
                 ++stats.prunedArcs;
+                ++work.pruned;
                 continue;
             }
             auto& at = frontier[edge.to];
             if (std::any_of(at.begin(), at.end(), [&](size_t i) { return dominates(labels[i], next); })) {
                 ++stats.prunedArcs;
+                ++work.pruned;
                 continue;
             }
             const auto survivors = std::count_if(at.begin(), at.end(),
                 [&](size_t i) { return !dominates(next, labels[i]); });
             if (static_cast<size_t>(survivors) >= labelsPerVertex) {
                 ++stats.prunedArcs;
+                ++work.pruned;
                 continue;
             }
             std::erase_if(at, [&](size_t i) {
@@ -131,6 +152,12 @@ std::vector<PathResult> constrainedRoutes(const GalaxyGraph& graph, const Missio
             queue.push({next.cost, labels.size()});
             labels.push_back(next);
         }
+    }
+    if (memo) {
+        size_t payload = result.capacity() * sizeof(PathResult);
+        for (const auto& path : result)
+            payload += CandidateRouteMemo::payload(path);
+        memo->constrained.remember(key, result, payload);
     }
     return result;
 }
@@ -145,11 +172,14 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
     const std::vector<Spacecraft>& ships, const GalaxyGraph& graph,
     const std::vector<ResourceDemand>& inventory, const RouteWeights& weights,
     size_t trialBudget, const std::function<void(const SchedulingResult&)>& consider,
-    size_t targetOffset, const std::vector<Event>& supplyEvents, ReconstructionWork* diagnostic) {
+    size_t targetOffset, const std::vector<Event>& supplyEvents, ReconstructionWork* diagnostic, bool allowReplacement, bool scalable, const std::unordered_set<int>& shortageTargets) {
+    const bool localOnly = scalable && missions.size() >= 5000;
+    const bool extreme = scalable && missions.size() >= 50000;
     struct Position { Spacecraft state; size_t offset; };
     std::map<int, std::vector<size_t>> chains;
     std::unordered_map<int, const Mission*> jobs;
     std::unordered_map<int, std::vector<Position>> positions;
+    std::map<InventoryReservations::Key, std::vector<Position>> reservationsByPickup;
     std::map<std::pair<int, int>, std::vector<const Mission*>> bridgesByEndpoints;
     std::unordered_set<int> assigned;
     std::unordered_map<int, std::vector<const RepositioningFlight*>> emptyByCarrier;
@@ -172,6 +202,8 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
                 !std::isfinite(event.eventTime) || event.eventTime < 0)
             continue;
         double delta;
+        if (event.constructionCompletionOnly)
+            continue;
         if (event.eventType == EventType::ConstructionCompleted)
             delta = std::max(0.0, event.severity);
         else if (event.eventType == EventType::ResourceProductionDecrease)
@@ -210,6 +242,10 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
         positions[state.currentLocation].push_back({state, 0});
         for (size_t i = 0; i < chain.size(); ++i) {
             const auto& row = seed.scheduled[chain[i]];
+            if (allowReplacement) {
+                const auto& job = *jobs.at(row.missionId);
+                reservationsByPickup[{origin(job), job.cargoType}].push_back({state, i});
+            }
             while (nextFlight < flights.size() && flights[nextFlight]->departureTime <= row.departureTime) {
                 const auto& flight = *flights[nextFlight++];
                 RouteMetrics route;
@@ -238,17 +274,58 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
             pending.push_back(&job);
             bridgesByEndpoints[{origin(job), job.destination}].push_back(&job);
         }
+    if (extreme) {
+        // Prioritize opportunities with stock and a carrier free at pickup.
+        // The remaining missions stay in the cursor's second tier.
+        std::unordered_set<int> ready;
+        for (const auto* job : pending) {
+            PlanningBudget::checkpoint();
+            const auto slots = positions.find(origin(*job));
+            if (slots == positions.end() || !ledger.canPossiblyShip(origin(*job), job->destination,
+                    job->cargoType, job->cargoAmount, job->deadline))
+                continue;
+            Mission pickup = *job;
+            pickup.origin = origin(*job);
+            if (std::any_of(slots->second.begin(), slots->second.end(), [&](const auto& slot) {
+                    double arrival;
+                    return slot.offset == chains.at(slot.state.id).size() &&
+                        MissionScheduler::feasible(pickup, slot.state, slot.state.availableAt, {}, arrival);
+                }))
+                ready.insert(job->id);
+        }
+        std::stable_partition(pending.begin(), pending.end(), [&](const Mission* job) {
+            return ready.contains(job->id);
+        });
+        std::stable_partition(pending.begin(), pending.end(), [&](const Mission* job) {
+            return shortageTargets.contains(job->id) && ready.contains(job->id);
+        });
+    }
+    if (!extreme)
     std::stable_sort(pending.begin(), pending.end(), [](const Mission* a, const Mission* b) {
         return MissionScheduler::serviceValue(*a) > MissionScheduler::serviceValue(*b);
     });
     if (!pending.empty())
         std::rotate(pending.begin(), pending.begin() + targetOffset % pending.size(), pending.end());
+    const bool reuseBounds = CandidateRouteMemo::canReuseBounds(graph);
+    const auto reversed = allowReplacement && !localOnly && !reuseBounds ? graph.reversed() : GalaxyGraph{};
+    const size_t pass = pending.empty() ? 0 : targetOffset / pending.size();
+    std::unordered_map<int, std::vector<const Mission*>> onward;
+    if (scalable)
+        for (const auto* mission : pending)
+            onward[origin(*mission)].push_back(mission);
+    const size_t targetBudget = localOnly ? trialBudget * 8 : trialBudget;
+    size_t visitedTargets = 0;
+    std::map<int, std::vector<PathResult>> loadedFallback;
     for (const auto* target : pending) {
         PlanningBudget::checkpoint();
+        if (allowReplacement && visitedTargets == targetBudget)
+            break;
+        ++visitedTargets;
+        if (diagnostic) ++diagnostic->targets;
         // An untouched source with insufficient projected supply cannot
         // support this insertion. Keep it eligible if a pending delivery
         // can act as a connector in another trial.
-        if (!ledger.canPossiblyShip(origin(*target), target->destination,
+        if (!allowReplacement && !ledger.canPossiblyShip(origin(*target), target->destination,
                 target->cargoType, target->cargoAmount, target->deadline))
             continue;
         const auto found = positions.find(origin(*target));
@@ -264,13 +341,57 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
                                 target->requirements.minCargoCapacity) &&
                             slot.state.reliability >= target->requirements.minReliability)
                             candidates.push_back(slot);
+        if (allowReplacement && !localOnly) {
+            const auto pickup = reuseBounds ? Dijkstra::candidateTimeBounds(graph, origin(*target)) :
+                std::make_shared<const TravelTimeBounds>(Dijkstra::reverseTimeBounds(reversed, origin(*target)));
+            const auto delivery = reuseBounds ? Dijkstra::candidateTimeBounds(graph, target->destination) :
+                std::make_shared<const TravelTimeBounds>(Dijkstra::reverseTimeBounds(reversed, target->destination));
+            const auto loaded = delivery->time.find(origin(*target));
+            if (loaded == delivery->time.end()) {
+                if (diagnostic) ++diagnostic->routeFailures;
+                continue;
+            }
+            auto lowerArrival = [&](const Position& slot) {
+                const auto approach = pickup->time.find(slot.state.currentLocation);
+                return approach == pickup->time.end() || slot.state.speed <= 0 ?
+                    std::numeric_limits<double>::infinity() : slot.state.availableAt +
+                    (approach->second + loaded->second) / slot.state.speed;
+            };
+            std::erase_if(candidates, [&](const Position& slot) {
+                if (lowerArrival(slot) <= target->deadline + 1e-9)
+                    return false;
+                if (diagnostic) {
+                    if (pickup->time.contains(slot.state.currentLocation)) ++diagnostic->emptyDeadline;
+                    else ++diagnostic->emptyRoute;
+                }
+                return true;
+            });
+            std::stable_sort(candidates.begin(), candidates.end(), [&](const Position& a, const Position& b) {
+                return std::tuple{a.offset != chains.at(a.state.id).size(), lowerArrival(a), a.state.id, a.offset} <
+                    std::tuple{b.offset != chains.at(b.state.id).size(), lowerArrival(b), b.state.id, b.offset};
+            });
+        }
+        if (extreme) {
+            std::stable_sort(candidates.begin(), candidates.end(), [&](const Position& a, const Position& b) {
+                return std::tuple{a.offset != chains.at(a.state.id).size(), -a.state.currentFuel,
+                           a.state.availableAt, a.state.id} <
+                       std::tuple{b.offset != chains.at(b.state.id).size(), -b.state.currentFuel,
+                           b.state.availableAt, b.state.id};
+            });
+        } else if (scalable && pass % 2 == 1)
+            std::stable_sort(candidates.begin(), candidates.end(), [](const Position& a, const Position& b) {
+                return std::tie(a.state.operatingCost, a.state.availableAt, a.state.id) <
+                    std::tie(b.state.operatingCost, b.state.availableAt, b.state.id);
+            });
         const bool enableEmpty = missions.size() < 5000;
-        size_t targetTrials = targetOffset || diagnostic ? 4 : trialBudget;
+        size_t targetTrials = localOnly ? 2 : (allowReplacement ? 12 : (targetOffset || diagnostic ? 4 : trialBudget));
         for (const auto& position : candidates) {
             if (!trialBudget)
                 return;
-            if (!targetTrials)
+            if (!targetTrials) {
+                if (diagnostic) ++diagnostic->trialLimit;
                 break;
+            }
             PlanningBudget::checkpoint();
             const auto& chain = chains.at(position.state.id);
             const auto& state = position.state;
@@ -279,19 +400,26 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
             first.origin = origin(first);
             auto atOrigin = state;
             atOrigin.currentLocation = first.origin;
-            if (!MissionScheduler::feasible(first, atOrigin, state.availableAt, {}, earliest))
+            if (!MissionScheduler::feasible(first, atOrigin, state.availableAt, {}, earliest)) {
+                if (diagnostic) ++diagnostic->requirements;
                 continue;
+            }
             const size_t offset = position.offset;
             const Mission* successor = offset < chain.size() ?
                 jobs.at(seed.scheduled[chain[offset]].missionId) : nullptr;
             const auto trial = [&](const Mission* bridge, size_t skip, const Position* transfer = nullptr,
-                bool moveSuffix = false, bool exchange = false, const Position* third = nullptr) {
+                bool moveSuffix = false, bool exchange = false, const Position* third = nullptr,
+                bool dropThird = false) {
                 if (!trialBudget || !targetTrials)
                     return;
                 --trialBudget;
                 --targetTrials;
-                if (diagnostic)
+                PlanningBudget::countState(PlanningBudget::StateVisit::Reconstruction);
+                if (diagnostic) {
                     ++diagnostic->trials;
+                    if (diagnostic->attemptedMissions.empty() || diagnostic->attemptedMissions.back() != first.id)
+                        diagnostic->attemptedMissions.push_back(first.id);
+                }
                 PlanningBudget::checkpoint();
                 std::vector<InventoryReservations::Key> accounts;
                 const auto touch = [&](const Mission& job) {
@@ -363,12 +491,14 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
                 }
                 const size_t thirdIndex = sequence.size();
                 if (thirdChain)
-                    for (size_t i = third->offset; i < thirdChain->size(); ++i) {
+                    for (size_t i = third->offset + (dropThird ? 1 : 0); i < thirdChain->size(); ++i) {
                         const auto& row = seed.scheduled[(*thirdChain)[i]];
                         sequence.push_back({jobs.at(row.missionId), &row});
                     }
-                if (sequence.size() > 64)
+                if (sequence.size() > 64) {
+                    if (diagnostic) ++diagnostic->chainLimit;
                     return;
+                }
                 // Bound route/departure branching per trial, including failed prefixes.
                 size_t branches = sequence.size() * 4 + 8;
                 const std::array<size_t, 3> ends{transferIndex, thirdIndex, sequence.size()};
@@ -378,10 +508,13 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
                     if (cursor == ends)
                         return inventoryTrial.feasible();
                     const auto tryLeg = [&](size_t chainIndex, size_t carrier) {
+                        PlanningBudget::countState(PlanningBudget::StateVisit::PartialPlan);
                         const size_t index = cursor[chainIndex];
                         auto ship = states[carrier];
-                        if (!branches)
+                        if (!branches) {
+                            if (diagnostic) ++diagnostic->branchLimit;
                             return false;
+                        }
                         --branches;
                         Mission job = *sequence[index].mission;
                         const auto* previous = sequence[index].prior;
@@ -400,8 +533,14 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
                                     job.origin, criterion, 0);
                                 const double end = ship.availableAt + route.metrics.time / ship.speed;
                                 if (!route.found || route.metrics.fuel > ship.currentFuel ||
-                                    end <= ship.availableAt || end >= job.deadline)
+                                    end <= ship.availableAt || end >= job.deadline) {
+                                    if (diagnostic) {
+                                        if (!route.found) ++diagnostic->emptyRoute;
+                                        else if (route.metrics.fuel > ship.currentFuel) ++diagnostic->emptyFuel;
+                                        else ++diagnostic->emptyDeadline;
+                                    }
                                     continue;
+                                }
                                 empty = RepositioningFlight{ship.id, ship.currentLocation, job.origin,
                                     ship.availableAt, end, route.routeIds, criterion};
                                 ship.currentLocation = job.origin;
@@ -412,11 +551,76 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
                             if (!empty)
                                 return false;
                         }
-                        if (!MissionScheduler::feasible(job, ship, ship.availableAt, {}, arrival) ||
-                            !inventoryTrial.canPossiblyShip(job.origin, job.destination,
-                                job.cargoType, job.cargoAmount, job.deadline))
+                        if (!MissionScheduler::feasible(job, ship, ship.availableAt, {}, arrival)) {
+                            if (diagnostic) ++diagnostic->requirements;
                             return false;
-                        auto paths = constrainedRoutes(graph, job, ship, weights, work);
+                        }
+                        if (!inventoryTrial.canPossiblyShip(job.origin, job.destination,
+                                job.cargoType, job.cargoAmount, job.deadline)) {
+                            if (diagnostic) ++diagnostic->inventory;
+                            return false;
+                        }
+                        const auto criteria = job.routeWeights.value_or(weights);
+                        std::vector<PathResult> paths;
+                        if (localOnly) {
+                            for (const auto& edge : graph.getRoutes(job.origin)) {
+                                if (edge.to != job.destination || !Dijkstra::usable(edge, job.cargoAmount))
+                                    continue;
+                                RouteMetrics metrics;
+                                metrics.add(edge);
+                                if (MissionScheduler::feasible(job, ship, ship.availableAt, metrics, arrival))
+                                    paths.push_back({true, Dijkstra::edgeCost(edge, criteria),
+                                        {job.origin, job.destination}, 0, 0, {edge.id}, metrics});
+                            }
+                            if (paths.empty()) {
+                                // Probe short paths before spending labels on unrelated branches.
+                                size_t inspected = 0;
+                                for (const auto& firstEdge : graph.getRoutes(job.origin)) {
+                                    if (inspected >= arcLimit)
+                                        break;
+                                    PlanningBudget::checkpoint();
+                                    if (!Dijkstra::usable(firstEdge, job.cargoAmount))
+                                        continue;
+                                    for (const auto& secondEdge : graph.getRoutes(firstEdge.to)) {
+                                        if (++inspected > arcLimit)
+                                            break;
+                                        if (secondEdge.to != job.destination ||
+                                            !Dijkstra::usable(secondEdge, job.cargoAmount))
+                                            continue;
+                                        RouteMetrics metrics;
+                                        metrics.add(firstEdge);
+                                        metrics.add(secondEdge);
+                                        if (MissionScheduler::feasible(job, ship, ship.availableAt, metrics, arrival))
+                                            paths.push_back({true, Dijkstra::edgeCost(firstEdge, criteria) +
+                                                Dijkstra::edgeCost(secondEdge, criteria),
+                                                {job.origin, firstEdge.to, job.destination}, 0, 0,
+                                                {firstEdge.id, secondEdge.id}, metrics});
+                                    }
+                                }
+                            }
+                            std::stable_sort(paths.begin(), paths.end(), [](const auto& a, const auto& b) {
+                                return std::tie(a.metrics.fuel, a.totalCost) < std::tie(b.metrics.fuel, b.totalCost);
+                            });
+                        }
+                        if (paths.empty())
+                            paths = constrainedRoutes(graph, job, ship, criteria, work);
+                        if (paths.empty() && localOnly) {
+                            auto [cached, inserted] = loadedFallback.try_emplace(job.id);
+                            if (inserted) {
+                            for (const auto& criterion : {RouteWeights{0, 1, 0}, RouteWeights{0, 0, 1}}) {
+                                auto path = Dijkstra::findShortestPath(graph, job.origin, job.destination,
+                                    criterion, job.cargoAmount);
+                                if (path.found &&
+                                        std::none_of(cached->second.begin(), cached->second.end(), [&](const auto& prior) {
+                                            return prior.routeIds == path.routeIds;
+                                        }))
+                                    cached->second.push_back(std::move(path));
+                            }
+                            }
+                            for (const auto& path : cached->second)
+                                if (MissionScheduler::feasible(job, ship, ship.availableAt, path.metrics, arrival))
+                                    paths.push_back(path);
+                        }
                         if (previous) {
                             PathResult old;
                             old.path = previous->path;
@@ -440,7 +644,7 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
                                     continue;
                                 }
                                 work.scheduled.push_back({job.id, ship.id, departure, arrival, path.metrics.fuel,
-                                    path.path, path.routeIds, weights,
+                                    path.path, path.routeIds, criteria,
                                     FlightEstimate::from(path.metrics, departure, ship.speed)});
                                 auto next = ship;
                                 next.currentLocation = job.destination;
@@ -471,7 +675,7 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
                         for (size_t i = 0; i < cursor.size(); ++i)
                             if (cursor[i] < ends[i])
                                 for (size_t carrier = 0; carrier < states.size(); ++carrier)
-                                    if (carrier != i && tryLeg(i, carrier))
+                                    if (carrier != i && (carrier != 1 || transfer) && tryLeg(i, carrier))
                                         return true;
                     return false;
                 };
@@ -510,8 +714,34 @@ void PlanImprover::reconstructChains(const SchedulingResult& seed, const std::ve
             };
             if (!successor || first.destination == origin(*successor) || enableEmpty)
                 trial(nullptr, 0);
-            if (!successor)
+            if (allowReplacement && successor)
+                trial(nullptr, 1);
+            if (allowReplacement && targetTrials && trialBudget) {
+                // Release a shared stock reservation on another carrier, then rebuild its suffix.
+                const auto atPickup = reservationsByPickup.find({first.origin, first.cargoType});
+                if (atPickup != reservationsByPickup.end())
+                    for (const auto& slot : atPickup->second) {
+                        if (!targetTrials || !trialBudget)
+                            break;
+                        const auto& otherChain = chains.at(slot.state.id);
+                        if (slot.state.id == state.id || slot.offset == otherChain.size())
+                            continue;
+                        trial(nullptr, 0, nullptr, false, false, &slot, true);
+                    }
+            }
+            if (!successor) {
+                if (scalable) {
+                    const auto nextJobs = onward.find(first.destination);
+                    if (nextJobs != onward.end())
+                        for (const auto* next : nextJobs->second) {
+                            if (!trialBudget || !targetTrials)
+                                break;
+                            if (next->id != first.id)
+                                trial(next, 0);
+                        }
+                }
                 continue;
+            }
             const auto alternatives = positions.find(origin(*successor));
             if (alternatives != positions.end())
                 for (const auto& carrier : alternatives->second) {
@@ -664,6 +894,7 @@ SchedulingResult PlanImprover::improve(SchedulingResult plan, const std::vector<
     // A move replaces only named terminal legs. Account and ship state is committed atomically.
     int activeLimit = insertionLimit;
     auto trial = [&](const std::vector<size_t>& remove, const std::vector<Leg>& add) {
+        PlanningBudget::countState(PlanningBudget::StateVisit::Reconstruction);
         if (plan.searchTrials >= activeLimit)
             return false;
         ++plan.searchTrials;
@@ -720,7 +951,8 @@ SchedulingResult PlanImprover::improve(SchedulingResult plan, const std::vector<
                 !candidate.canPossiblyShip(mission.origin, mission.destination, mission.cargoType,
                     mission.cargoAmount, mission.deadline)))
                 return false;
-            auto routes = constrainedRoutes(graph, mission, state, weights, plan);
+            const auto criteria = mission.routeWeights.value_or(weights);
+            auto routes = constrainedRoutes(graph, mission, state, criteria, plan);
             bool fitted = false;
             for (auto& route : routes) {
                 const double duration = route.metrics.time / state.speed;
@@ -733,7 +965,7 @@ SchedulingResult PlanImprover::improve(SchedulingResult plan, const std::vector<
                             departure, arrival, mission.cargoAmount, true))
                         continue;
                     newLegs.push_back({mission.id, state.id, departure, arrival, route.metrics.fuel,
-                        std::move(route.path), std::move(route.routeIds), weights,
+                        std::move(route.path), std::move(route.routeIds), criteria,
                         FlightEstimate::from(route.metrics, departure, state.speed)});
                     fuelBefore.push_back(state.currentFuel);
                     state.currentLocation = mission.destination;

@@ -1,5 +1,79 @@
 # Chronos Nexus
 
+## Submission configuration
+
+Use the Release C++20 build, protected-welfare Phase 3 with Expanded Balanced scoring, and the following validated settings. Report the realized supplement and a separate budget-relative Experimental Overall Score. The submission profile uses the same planner configuration on Windows and Kaggle. Budget and reserve differ by dataset size. Keep selective route caching and other ablation flags disabled for these runs. See [Submission scoring](#submission-scoring) for the exact formulas and reporting procedure.
+
+| Size | Scenario | Seed | Time budget | Finalization reserve |
+|---|---|---:|---:|---:|
+| Small | dynamic | 20261217 | 7 s | 2 s |
+| Medium | scarcity | 20271117 | 12 s | 3 s |
+| Large | dynamic | 20271119 | 30 s | 7 s |
+| Extreme | standard | 20271121 | 60 s | 20 s |
+
+The limits above reproduce the short acceptance study. For an externally assigned budget, keep the same strategy and set the time and reserve explicitly. The application begins finalization before the wall limit and atomically publishes its validated checkpoint before event simulation. A completed forecast and a completed event simulation are separate outcomes. A watchdog interruption can leave a usable earlier checkpoint. The Linux supervisor records these outcomes and the measured budget verdict independently.
+
+Build and run from the repository root in Visual Studio Developer PowerShell. Use a fresh directory for each run.
+
+```powershell
+$out = New-Item -ItemType Directory .\x64\submission-check
+msbuild .\ChronosNexus\ChronosNexus\ChronosNexus.vcxproj /m /p:Configuration=Release /p:Platform=x64 "/p:OutDir=$($out.FullName)\"
+$exe = Join-Path $out.FullName 'ChronosNexus.exe'
+& $exe --self-test
+$common = @('--diverse-infrastructure','--protected-welfare','--scalable-coordination',
+    '--coordinated-search','--progressive-initial','--pruned-initial',
+    '--feasibility-aware-allocator','--reverse-aid-bounds','--memory-budget-mib=1024',
+    '--objective=balanced','--overall-weights=1.0,0.05,0.05,0.10','--report-seconds=2')
+& $exe --benchmark small 20261217 phase3 --scenario=dynamic --time-budget-ms=7000 --reserve-ms=2000 "--checkpoint=$out\small-incumbent.json" "--search-progress=$out\small-progress.csv" @common
+& $exe --benchmark medium 20271117 phase3 --scenario=scarcity --time-budget-ms=12000 --reserve-ms=3000 "--checkpoint=$out\medium-incumbent.json" "--search-progress=$out\medium-progress.csv" @common
+& $exe --benchmark large 20271119 phase3 --scenario=dynamic --time-budget-ms=30000 --reserve-ms=7000 "--checkpoint=$out\large-incumbent.json" "--search-progress=$out\large-progress.csv" @common
+& $exe --benchmark extreme 20271121 phase3 --scenario=standard --time-budget-ms=60000 --reserve-ms=20000 "--checkpoint=$out\extreme-incumbent.json" "--search-progress=$out\extreme-progress.csv" @common
+```
+
+To replay a saved plan, repeat its scenario and strategy arguments with `--replay-checkpoint` and its existing checkpoint path. To continue optimization, copy the checkpoint under a fresh name and use `--resume-search` with the copied checkpoint and a fresh progress path. Keep the same dataset, seed, objective, strategy, and memory setting. Change the time budget for the new segment as needed. Keep the original checkpoint available until the resumed run has produced a verified replacement.
+
+For Kaggle, upload the generated source ZIP privately, mount it in a CPU notebook, and extract it into a fresh working directory. From that extracted directory run:
+
+```bash
+python3 -B kaggle/test_compliance_preflight.py
+python3 kaggle/compliance_preflight.py ChronosNexus /kaggle/working/submission-preflight
+```
+
+Download the output directory before ending the Kaggle session. It contains build and test logs, benchmark logs, checkpoint files, forecast progress, and the JSON verdict. The short Linux and Windows studies use the same inputs and budgets. Timed-search final outcomes can vary by compiler and machine. Use the reported result files alongside the hardware, compiler, and command metadata. [Linux evidence](ChronosNexus/benchmark-results/linux-compliance/README.md)
+
+Create the source ZIP from the repository root with `./ChronosNexus/kaggle/New-SourceArchive.ps1 -OutputZip ./x64/chronos-nexus-final-source.zip`. Submit the technical README and linked evidence with the source tree. Exclude raw checkpoints, generated build directories, and private archive contents from the hand-in unless the course asks for them.
+
+### Remaining compliance limitations
+
+| Tracker rows | What the implementation and evidence support |
+|---|---|
+| CN-018, CN-347, CN-348 | Fully implemented for the tested submission profile. The frozen source returned validated nonempty plans and completed event simulation under the predefined 7, 12, 30, and 60 second budgets and 1,024 MiB limit. Very small limits can expire before a feasible incumbent exists. The external memory guard samples process RSS. These results establish measured compliance for the tested runs. |
+| CN-270, CN-286 | The explicitly configured reporting profile includes modeled cohort survival in the supplemental score and exports expected survival as a separate statistic. The historical submission profile has no demographic calibration. Modeled survival is conditional on the supplied hazard and available resource accounts. Observed survival remains unavailable. |
+| CN-272–274 | Fully implemented as objective terms through scenario appraisals, including time-adjusted completion credit in the supplement. The brief leaves the exact score to students. Independent economic, scientific and territorial dynamics remain outside the model. |
+| CN-278, CN-281 | Fully implemented at the objective and evaluation level. Failure is penalized explicitly in the realized supplement and reduces timely service when an obligation goes unserved. Computational cost is measured and enters the separate overall evaluation. These penalties retain their documented relationship to the historical search objectives. Official coefficients remain unspecified. |
+| CN-280 | The common-unit ledger covers realized flight energy, served stationary Energy load, and declared embodied energy of completed projects. Reported energy depends on scenario inputs. Undeclared activities and energy spent on incomplete projects are outside the model. |
+| CN-298–299 | Whole-plan replay visits and defined subproblem state visits are counted separately from routing expansions. The reduction requirement is implemented as the percentage of inspected route extensions pruned, with unavailable values for empty denominators. The brief gives no global denominator and does not require unique-state counts. |
+| CN-344, CN-408 | Fully implemented as experimental demonstrations. Closure, scarcity, production-cut and budget-pressure cases cover adverse behavior. These experiments do not prove worst-case completion or quality. |
+| CN-379 | The submitted implementation, documented scenarios, and reproducible evidence cover the mandatory scope of the brief. The energy and demographic boundaries still apply. |
+
+### Common-unit operational energy ledger
+
+For a calibrated external scenario, choose one energy unit and supply `operational_energy_per_fuel_unit` and `operational_energy_per_inventory_unit` in that unit per source unit. Set a positive `operational_energy_reference` in the same unit. An infrastructure project can declare `construction_energy` in the common energy unit. Omission means zero separately modeled embodied energy. The ledger computes:
+
+```text
+Eflight = actual fuel consumed × energy per fuel unit
+Estationary = Σ max(0, Energy requested − Energy unserved) × energy per inventory unit
+Econstruction = Σ declared embodied energy of projects that completed
+Etotal = Eflight + Estationary + Econstruction
+Energy loss = Etotal / (Etotal + operational energy reference)
+```
+
+Stationary loads are the intended source of Energy-account demand. They can include settlement, station, or facility loads declared by the scenario. Enter construction energy as a separate increment only when it is outside that demand. Keep spacecraft fuel energy outside stationary load. Fuel already consumed on simulated departures, including empty flights, contributes through the flight term once. Delivered Energy, storage changes, unserved demand, and gross Energy generation are tracked separately and do not enter this sum as consumption. Embodied energy is recognized at completion, once per project, even if the project emits several production events. Partial construction work has no measured energy schedule. The supplement charges the energy loss once and adds no separate fuel penalty. Legacy, Expanded, planner selection, and flight-only historical supplement behavior retain their prior definitions.
+
+The loss ratio is invariant to a common change of units. Its reference gives a half penalty at the reference consumption. The synthetic acceptance profile uses `--energy-per-fuel=1 --energy-per-inventory=1 --energy-reference=1000 --deprivation-half-life=10`. This is a declared accounting convention, not a physical calibration. Generated projects have no declared embodied energy. The exact infrastructure test exercises a nonzero construction term and checks that unserved stationary load and gross production are excluded. Use `kaggle/compliance_preflight.py SOURCE OUTPUT --energy-accounting` to reproduce the short Linux checks.
+
+The final private Kaggle build passed the energy checks and completed final simulation in all four cases. These results validate the accounting on the submitted source and the stated synthetic configuration. [Final Linux acceptance results](ChronosNexus/benchmark-results/final-energy/acceptance.csv)
+
 The [Civilization Objective audit](ChronosNexus/OBJECTIVE.md) documents the legacy and opt-in expanded models, the professor's objective coverage, and scoring assumptions.
 
 The experimental `--balanced-priority` Phase 3 option compares fixed normalized security and service bands, using the expanded score to break ties. Legacy remains the default.
@@ -18,7 +92,7 @@ The budgeted Phase 3 benchmark can use `--indexed-initial` to reuse route-search
 
 ## Abstract
 
-Chronos Nexus is a C++20 simulation and planning system for allocating resources, scheduling spacecraft, selecting infrastructure, and responding to disruptions in a directed galaxy network. It combines weighted shortest-path search, greedy allocation and scheduling, and budget-constrained dynamic programming. In the recorded Release x64 evaluation, the system completed the small, medium, and large scenarios. The extreme scenario reached the 600-second limit during scheduling. The large run completed 2,150 of 5,502 input and generated aid missions.
+Chronos Nexus is a C++20 simulator and anytime planner for allocating resources, scheduling spacecraft, selecting infrastructure, and recovering from disruptions in a directed galaxy network. It combines weighted shortest-path search, greedy allocation and scheduling, budget-constrained dynamic programming, and coordinated schedule reconstruction. The submission preflight returned validated nonempty plans and completed event simulation on all four dataset sizes on Kaggle Linux, including the million-route Extreme case. The experiments distinguish time-limited planning, final simulation, and historical baselines.
 
 ## Problem formulation
 
@@ -55,9 +129,9 @@ Let **V** and **E** denote locations and edges, **M** missions, **P** projects, 
 
 The regression entry point checks route identity, capacity, fuel, overlapping departures, directed allocation, shortage prediction, inventory events, and Knapsack against exhaustive subset enumeration on a small instance.
 
-## Evaluation objective
+## Historical raw benchmark diagnostic
 
-The benchmark evaluates simulated outcomes using the following unnormalized score.
+The earlier benchmark modes report the following unnormalized diagnostic.
 
 ```text
 10 × completed − 10 × failed − 5 × rejected + delivered
@@ -195,6 +269,71 @@ For a nonnegative quantity `x` and fixed scenario reference `r`, define `p(x,r) 
 
 The balanced score is `30S + 25K + 20F + 5I − 10O − 5W − 5R`. Security receives 55 of 100 weight points to emphasize the project's resource-security objective. The critical slice gives essential colony stocks additional emphasis. Service receives 20 points, construction strategic value receives five, and the remaining points penalize operations, waste, and exposure. These are policy preferences with fixed reference scales, and the official competition coefficients remain unknown. The security profile uses `35,35,10,5,5,5,5`, while the service profile uses `20,15,40,5,10,5,5`. Custom coefficients can be supplied as seven nonnegative values with `--objective=` and are normalized to sum to 100. Zero-denominator service and infrastructure components contribute zero.
 
+### Submission scoring
+
+**Planning policy.** Protected welfare compares plans lexicographically by lower critical unmet consumption, lower critical ending shortage, higher population-weighted essential coverage, higher urgent service, higher external service, and finally higher Expanded Balanced score. Finite coordinates with magnitude below \(10^{15}\) are rounded to nine decimal places for comparison. This ordering protects critical outcomes before trading off service and operating costs. The benchmark's default profile is already `balanced`. Explicitly passing `--objective=balanced` selects the same profile.
+
+**Normalization.** For finite nonnegative outcomes, define bounded loss as `b(x,r) = x / (x + max(1,r))`. A loss equal to its effective reference yields 0.5. Expanded and Supplemental handle nonpositive losses as zero and positive infinity or NaN as one. Let `C` be total external cargo requested, `N` the number of external obligations, `D` the horizon times the sum of initial consumption rates, `S0` the sum of initial stock targets, and `B` the construction budget. Critical references restrict `D` and `S0` to colony Food and Medicine. Activated external urgent requests enter the realized obligation set. Generated aid and preventive deliveries affect inventory and operating outcomes while leaving the external service denominator fixed by the obligations. Cargo-based transport and fuel references are scenario scales. They do not convert transport or fuel into physical cargo units.
+
+**Legacy Balanced.** The exact formula is `30G + 25Gc + 20M + 5I − 10O − 5W − 5R`. General security `G = 1 − (b(ending shortage,S0) + b(unserved,D))/2`. Critical security `Gc` uses the critical outcomes and references and falls back to `G` if there are no colonies. `M` is capped timely delivered cargo divided by requested cargo, with both weighted by `max(0, priority)`. `I` is selected strategic value divided by the sum of nonnegative strategic values of all offered projects. A zero denominator gives zero for either benefit. `O = (b(transport,C) + b(fuel,C) + b(construction cost,B))/3`, `W = b(waste,C+D)`, and `R = b(risk,N)`. Security and critical security deliberately overlap to protect essential colony stocks. Legacy remains a historical cross-score.
+
+**Expanded Balanced.** Let `A` be the applicable coordinates below. Expanded reports `100 × sum(w × clip(v,0,1) for A) / sum(w for A)`.
+
+| Coordinate `v` | Weight | Definition |
+|---|---:|---|
+| Essential coverage | 20 | One minus the population-weighted mean of clipped unmet-demand fractions for Food and Medicine. A site's population weight is divided equally across its applicable essential accounts. |
+| Resource security | 25 | One minus the weighted mean of clipped ending-shortage/target fractions and unmet-demand fractions outside the population coverage term. Applicable account terms use weight `1 + ln(1 + max(0, account priority))`. |
+| Timely external service | 25 | Capped timely delivered cargo divided by requested cargo, weighted on both sides by `max(1, priority)`. |
+| Economic, research, colony appraisals | 4 each | For each dimension, selected appraisal divided by total appraisal of individually eligible proposed projects. Rescaling both by the catalog maximum leaves the ratio unchanged. |
+| Transport and fuel efficiency | 5 each | `1 − b(transport,C)` and `1 − b(fuel,C)`. |
+| Waste and construction efficiency | 4 | `1 − (b(waste,C+D) + b(selected project cost,B))/2`. |
+| Risk efficiency | 4 | `1 − b(risk,N)`. |
+
+Each account's demand reference is its initial rate times the horizon. Missing account outcomes incur full loss on that account's applicable terms. Projects are eligible when proposed and individually within the horizon and budget. An invalid, duplicate, or over-budget selection scores zero. Remove inapplicable coverage, security, service, and development coordinates from both sums. The four efficiency coordinates always apply. The denominator is 100 with all terms active and 88 when only the development terms are absent. This keeps the score on a common numerical scale while changing its effective weights, so compare results within matched scenarios. The balanced profile allocates 70 weight points to coverage, resource security, and service when all terms apply. Logarithmic account priority limits the influence of unusually large priorities. Development appraisals represent scenario-declared benefits.
+
+**Realized Supplemental report.** Its pre-energy score is:
+
+```text
+U = 35P + 25Gexpanded + 10Economic + 10Science + 5Expansion + 15Mi
+    − 5 b(transport,C) − 3 b(waste,C+D) − 5 Fi − 4 b(risk,N)
+```
+
+`P` averages one minus the worst clipped unmet/requested fraction across modeled Food, Water, and Medicine accounts, weighted by initial site population. Sites without modeled essential demand are excluded. Development uses the Expanded catalog references and counts completed projects, prorating each project's contribution by the fraction of the horizon after completion. `Mi` weights timely cargo for external obligations due within the horizon by `max(1, priority) × (1 + max(0, importance))`. `Fi` is the share of those mission weights classified as failed, without multiplying by cargo. With no applicable denominator, service defaults to one and failure to zero. An execution failure can lose service credit and incur the separate penalty.
+
+The supplement assigns 60 benefit points to survival and security, 25 to development, and 15 to service. With a modeled population but without calibrated energy, present the conditional interval `[U−3, U]`. This interval covers energy alone. With a scenario mortality hazard and calibrated energy, the separate modeled score is `U + 35 × (expected cohort survival rate − P) − 3 × energy loss`. The loss function depends on the declared energy scope. The survival model estimates outcomes under stated assumptions. Observed survival and independently measured economic, scientific, and territorial growth are unavailable. [Energy ledger and normalization](#common-unit-operational-energy-ledger)
+
+**Budget-relative Experimental Overall Score.** Compute this offline for completed realized runs, alongside the historical overall score. Use the same scenario, event stream, budget definitions, and hardware for algorithm comparisons. Report budget compliance independently and leave the realized composite unavailable when simulation is incomplete or its required inputs are missing.
+
+```text
+Q = (Legacy general security + Legacy critical security
+     + Expanded timely external service + Legacy infrastructure attainment) / 4
+Rops = (Expanded transport + fuel + waste + risk + construction penalties) / 5
+OverallBudget = 1.0 Q − 0.05 (process wall seconds / assigned wall seconds)
+                     − 0.05 (peak process resident bytes / assigned memory bytes)
+                     − 0.10 Rops
+```
+
+Use externally measured elapsed time from process launch through exit and the reported peak resident memory (RSS on Linux, peak working set on Windows). Record the exact time and memory limits, using 1,024 MiB = 1,073,741,824 bytes for the submission preflight. Ratios are unclipped. A full budget of either resource costs 0.05 score units. This makes computational effort visible at each tested duration. The quality term excludes operating penalties because those enter through `Rops`. It remains narrower than the professor's full objective, so present raw quality outcomes and the Supplemental report alongside it.
+
+The executable's historical overall output keeps its 28,800-second time reference, engine timing at evaluation, and 1,024 MiB memory reference. A resumed run's historical overall adds saved engine time and uses the current process peak. For an offline comparison spanning multiple invocations, use the total measured process wall time and maximum measured process peak over all segments under a common declared budget. A missing measurement leaves that comparison unavailable. The historical values and optimizer behavior are preserved. The professor's coefficients are unspecified. [Objective implementation](ChronosNexus/ChronosNexus/algorithms/CivilizationObjective.cpp) and [historical overall implementation](ChronosNexus/ChronosNexus/algorithms/CivilizationPlanner.cpp).
+
+When an archived log contains the historical composite but lacks its component values, recover the quality-minus-operations subtotal by adding back the historical time and memory deductions. Then subtract the new budget-relative deductions. If the historical peak and assigned memory reference are both 1,024 MiB for normalization and the same peak measurement is used, the memory correction cancels. For a single run, the resulting calculation is `OverallBudget ≈ historical overall + 0.05 × engine seconds / 28800 − 0.05 × measured wall seconds / assigned wall seconds`. The approximation applies when only the later engine timing sample is available.
+
+#### Sensitivity on saved experiments
+
+Rescoring the same Medium scarcity Legacy solution gives 50.60 under Balanced, 64.40 under Security, and 34.03 under Service. Those are differences in evaluation of one fixed solution. In the separate matched 5-second Expanded scarcity runs, Security, Balanced, and Service completed 0, 32, and 50 missions respectively, all with a critical ending shortage of 350. Fuel was 0, 1,271.08, and 1,966.92. These results support keeping the explicit critical-security ordering and using Balanced to report the wider trade-off. [Legacy study](ChronosNexus/benchmark-results/objective-study.csv) and [matched profile study](ChronosNexus/benchmark-results/security-priority-small-medium.csv).
+
+| Saved short Linux case | Historical overall | Budget-relative overall | Budget-relative, both compute coefficients doubled |
+|---|---:|---:|---:|
+| Small | 0.78196 | 0.74571 | 0.70801 |
+| Medium | 0.73819 | 0.70034 | 0.66072 |
+| Large | 0.76983 | 0.73087 | 0.68715 |
+| Extreme | 0.66842 | 0.63379 | 0.55998 |
+
+These offline recomputations hold the quality and operational contributions fixed. They are approximate because the logged engine metrics were sampled slightly later than the historical overall evaluation. On Extreme, the time deduction increased from approximately 0.000072 at the historical reference to 0.0347 with the assigned budget. In four previously saved matched routing-cache pairs, neither budget-relative normalization nor doubled compute coefficients changed the winner within a pair. The evidence supports using the assigned budget as the reference and retaining the existing coefficients. The four sizes are distinct workloads, so their rows are diagnostic examples rather than a comparative ranking. [Linux measurements](ChronosNexus/benchmark-results/linux-compliance/summary.json) and [routing-cache study](ChronosNexus/benchmark-results/selective-routing/README.md).
+
+Changing Supplemental weights also changes apparent priorities. Moving 10 benefit points from the coverage proxy to timely service changed the pre-energy scores from 83.40 to 78.26 on Small, 79.07 to 70.11 on Medium, 84.12 to 77.51 on Large, and 81.75 to 72.56 on Extreme. No plan changed. Keep the published supplemental weights and interpret them with the underlying outcome measures. [Linux evaluation](ChronosNexus/benchmark-results/linux-compliance/README.md).
+
 ### Planning heuristic
 
 ```text
@@ -216,6 +355,8 @@ Fixed obligations retain their identities, destinations, quantities and deadline
 
 The original techniques are Dijkstra, greedy scheduling, 0/1 Knapsack, and event simulation. The Phase 3 contribution is the fixed-denominator score, deficit-based construction and supplier proposals, and joint selection by replay using known production completions. The heuristic tests five joint candidates and at most one empty fallback. With scheduler cost `A`, local-search cost `L`, nominal replay cost `E`, shortest-path query cost `D`, and `P` projects and budget `B`, additional planning time is bounded by `O(2A + L + 6E + 48D + PB)`, plus inventory indexing, obligation sorting, and project lookup. The candidates are evaluated sequentially. Storage holds a bounded number of schedules and inventory/graph snapshots, plus the existing scheduler, search, and Knapsack workspace.
 
+Benchmarks can opt into size-aware routing reuse with `--candidate-route-cache`. It enables exact shortest-path reuse for timed Small search and fixed-work Medium planning. All other configurations use the regular routing path. The cache keys include graph revision and query inputs. The selected path table has a 2 MiB accounting cap. The experimental `=paths`, `=constrained`, `=bounds`, and `=all` forms isolate cache components under the same Large and Extreme guard. `TOTAL_ROUTING_WORK` reports actual expanded states and examined arcs across candidates. Its constrained counts are subsets of the totals. `CANDIDATE_ROUTE_CACHE` reports hit/miss pairs for paths, constrained alternatives, and reverse bounds, followed by the sum of table peak byte charges. Equal wall-clock budgets can yield different explored candidates even when cache hits return identical routes. See the [selective routing study](ChronosNexus/benchmark-results/selective-routing/README.md) for methodology and measured results.
+
 The proposal budget can miss better supplier combinations, time-phased transport, or construction portfolios. Candidate generation uses approximate deficit priorities and the existing freight planner. The final nominal replay checks timed construction effects exactly as the simulator models them. The [benchmark evaluation](ChronosNexus/benchmark-results/README.md) reports sensitivity and realized outcomes.
 
 ## Submission requirements check
@@ -231,7 +372,7 @@ The original specification controls this check. Tracker items CN-001 through CN-
 | CN-005 | Allocate limited resources | Verified. Greedy proposals and feasibility-aware aid account for competing receivers, donors and booked capacity. |
 | CN-006 | Constrained scheduling | Verified. Inventory reservations, capacity, fuel, availability and deadlines are checked at construction and replay. |
 | CN-007 | Budgeted infrastructure | Verified. Knapsack, feasible candidate portfolios and construction events. Extreme returned before this phase. |
-| CN-008 | Dynamic routes, resources, spacecraft and missions | Core cases verified. Route, production, spacecraft, urgency and construction have handlers. Discovery, population changes and temporary resource unavailability remain unsupported event categories. |
+| CN-008 | Dynamic routes, resources, spacecraft and missions | Route, spacecraft, production, urgency and construction events are supported. JSON also supports colony discovery with local accounts and connecting routes, additive population events, and temporary production outages. |
 | CN-009 | Detect invalid decisions | Verified on route closure, risk escalation and spacecraft outage cases. |
 | CN-010 | Replan affected decisions | Verified by targeted recovery and end-to-end event runs. The benchmark CSV includes measured replanning times. |
 | CN-011 | Forecast and prevent shortages | Verified by deterministic shortage fixtures and scenario export. The ordinary dataset benchmark and the proactive JSON path use distinct simulation configurations. |
@@ -241,8 +382,63 @@ The original specification controls this check. Tracker items CN-001 through CN-
 | CN-015 | Time and space analysis | Documented throughout this README and the linked algorithm reports. |
 | CN-016 | Experiments at increasing scale | Verified at all four dimensions. Extreme evidence is a complete replay of a validated partial plan. |
 | CN-017 | Search-space reduction | Verified on matched work. Earlier experiments quantify exact prechecks and route-search reductions. |
-| CN-018 | Solution under a computational budget | The recorded eight-hour Small run returned a validated incumbent within budget and completed event simulation. Working-set enforcement is cooperative, and budget-limited plans may cover only part of the workload. |
+| CN-018 | Solution under a computational budget | Fully implemented. The original requirement is “Produce a solution within a predefined computational time and memory budget.” The final private Linux run verified all four sizes, with measured wall times of 5.06, 9.08, 23.39, and 41.39 seconds, and peaks of 29.5, 36.1, 96.9, and 801.2 MiB. Each case produced a validated incumbent and completed event simulation. |
 
-The professor asks for a population survival statistic. The delivered report measures population-weighted essential consumption coverage as a proxy. The model has no validated demographic outcome mechanism. Search counts distinguish replayed candidates, route-node expansions and the measured pruning denominator. The delivery CSV reports route-node expansions from the retained plan and simulation, not all discarded search work. No official competition scoring coefficients are assumed.
+The simulator can report expected population survival under an explicit scenario hazard and the legacy consumption-coverage proxy alongside it. Observed survival remains unavailable. The JSON report distinguishes candidate evaluations, instrumented routing expansions and local pruning rates. A global unique-state count and a global search-space reduction percentage remain unavailable. No official competition scoring coefficients are assumed.
+
+### Completion effects and demographic accounting
+
+External JSON scenarios can declare `population_impact` on a construction project as an additive expected entrant count applied once at completion. `energy_supplied_per_day` adds production to an existing Energy account at completion. It is an alternative to declaring an Energy production effect in the project's resource array. Gross facility energy generated is integrated over realized time and is distinct from energy consumed or stored. A production cut or outage reduces realized generation.
+
+`population_increase` adds `population_added` at the event time. `new_colony_discovered` introduces a fresh location ID with optional population, local inventory and directed links to existing locations. The topology becomes available during simulation. Initial input missions and their endpoints are fixed. `resource_unavailable` suspends all local production of the specified resource for `duration` days. Stock already held and inbound deliveries remain usable. Overlapping suspensions keep production at zero until the last active window ends. Production changes during the suspension modify the rate restored when it ends.
+
+The optional `deprivation_mortality_per_day` is a scenario parameter, measured per equivalent day of complete deprivation. For each of Food, Water and Medicine with fixed positive demand rate `c`, an increment of unserved quantity `u` contributes `u/c` days of exposure. With combined exposure increment `d` and scenario hazard `h`, the expected living cohort is multiplied by `exp(-h*d)` before entrants are added. The reported rate divides expected survivors by initial population plus entrants. Multiplicative survival updates compose over arbitrary event partitions, so entrants inherit exposure only after arrival. The model assumes additive hazards and fixed institutional inventory demand. It does not feed deaths or arrivals back into demand, infer exposure for unmodeled accounts, or measure observed mortality. Without a declared hazard the estimate is null.
+
+Flight-only scenarios retain the historical bounded loss with the energy reference floored at one. The common-unit ledger uses the positive reference as declared so scaling all energy quantities and the reference by the same factor leaves the loss unchanged. Both scopes retain the published supplemental weights and use one energy penalty. The declared conversions and hazard need domain calibration before physical interpretation.
+
+### Correctness, costs, and metric scope
+
+Each inventory account advances once to the time of each relevant state change before the new rate applies. The recurrence clips inventory to its storage interval, with deficits and overflow accumulated separately. A reported construction completion is keyed by project ID, so a portfolio with multiple production effects adds its population impact once. Each outage inserts one restoration action and tracks its end in the affected account's ordered set. The forecast applies known restoration and committed rate changes, while unannounced future outages enter only when activated.
+
+For `A` resource accounts and `L` demographic locations, final aggregation takes expected O(A + L) time and O(A + L) result storage. An ordinary population or construction event advances only the affected location's accounts, with O(k) time for its `k` accounts. An outage update costs O(log Q + log O) for a queue of size `Q` and `O` outstanding end times for its account, plus the existing targeted forecast/repair work. Installing a discovered vertex and its links and accounts is expected O(k + r) after a mutable graph exists. The first graph mutation copies O(V + E) time and space. The added persistent state is O(L + U + D), where `U` is the number of outstanding outages and `D` is discovered graph and inventory data. Legacy inputs with no demographic events or hazard allocate no initial cohort map. Average hash-container costs assume ordinary hashing. The algorithm makes no distributional runtime claim for the heuristic repair workload.
+
+| Major search stage | Best-case work | Worst-case work and storage |
+|---|---|---|
+| Weighted route query | O(1) at the starting destination with a prepared workspace | O((V + E) log(2 + E)) time and O(V + E) auxiliary space. |
+| Greedy scheduling | An empty mission list requires no route search. A failed static precheck can skip all routing for an individual mission. | O(M log M) to order M missions, plus the sum of route queries, carrier checks and inventory reservation work. A carrier scan costs O(S) checks for S eligible carriers. Bookings and timelines are stored in addition to the routing workspace. |
+| Budgeted construction | O(P + B) when no eligible project enters the recurrence, including input validation and array initialization | O(P + B + PB) time and space including project indexing, budget arrays, and persistent reconstruction records. |
+| Coordinated and anytime search | Empty or exhausted neighborhoods require no candidate replay. | With C visited candidates, add the sum of their construction, route-query, reservation and replay costs. For an operator visiting W insertion windows, charge all W trials, including infeasible trials. Only current plans, bounded history and itinerary pools, and active trial workspaces are retained. The time budget is cooperative and makes no polynomial guarantee for solving the complete optimization problem. |
+
+Feasibility of an accepted plan is checked by replay under the declared planning inputs. Realized unexpected events can subsequently invalidate bookings. Dijkstra uses nonnegative edge costs. Knapsack is exact for its specified budget/value subproblem. The search operators do not furnish an approximation ratio for the joint objective. The targeted fixtures and archived trials test individual invariants and observed outcomes.
+
+The benchmark graph-node counters include instrumented searches across discarded candidate evaluations. Queue expansions can revisit the same vertex or count different labels at it. The route-extension pruning percentage uses only inspected extensions in its declared scope. JSON fields for global unique states and global search-space reduction are null because neither denominator is enumerated. The JSON timing field ends before serialization. The CLI's `SCENARIO_END_TO_END` line samples elapsed time and peak process resident memory after file close. Cooperative planning budgets and full process supervision remain separate.
+
+### Reporting calibration and planner-state visits
+
+The submission configuration keeps its original scores. For synthetic sensitivity reporting only, pass `--deprivation-half-life=10 --energy-per-fuel=1 --energy-reference=1000` to a benchmark. The half-life sets the exponential hazard to ln(2)/10 per equivalent deprivation day, so two equal deprivation intervals compose and ten days leave half the exposed cohort in expectation. Ten days is a declared scenario assumption. It does not estimate mortality from observations. A conversion of one defines a synthetic flight-energy unit per fuel unit. The reference of 1,000 puts 1,000 such energy units at half of the configured penalty. It is a demonstration reference whose relative strictness varies by workload. The parameters affect the realized supplement alone. Unmodeled accounts contribute no deprivation exposure, so report modeled expected survival, the hazard, and the existing coverage proxy together.
+
+`PLANNER_STATE_VISITS` reports per-invocation counts in this order: complete-plan replay starts, replay returns, Knapsack transitions, scheduler carrier/route probes, recovery departure probes, reconstruction trials, allocation probes, and partial-plan visits. A complete-plan visit is one admission to a nominal validation replay or coordinated aid simulation in the civilization planner. A return counts even when validation later rejects the plan. An interrupted replay counts only as a start. Final event simulation is separate from nominal plan replay. Allocation visits count suppliers, reverse donor queries, or integrated allocation attempts according to the algorithm. Partial-plan visits count exact master enumeration prefixes and leg/carrier probes in chain reconstruction. The corresponding named fields appear under `performance.planner_state_visits` in scenario results.
+
+The counters cover discarded and retained work and reset on resume. A duplicate skipped before replay is excluded from the full-plan visits, while an equivalent plan actually replayed counts again. Repeated route states are measured separately by `TOTAL_ROUTING_WORK`. The categories represent different units of work, so their sum is not a unique state count. Candidate filtering and other primitive operations can occur without visiting one of these declared states.
+
+### Mission routing preferences and budget verification
+
+An external mission, including an urgent request, can supply `"route_weights": {"time": 1, "risk": 3}`. Supported keys are distance, fuel, time, risk, and reliability. Omitted keys in this object default to zero. At least one finite nonnegative weight must be positive. An omitted object inherits the existing policy. The weighted query is the primary search. Capacity, reserves, availability, and deadlines still govern feasibility. Fuel- and time-oriented fallback routes are eligible when the preferred route cannot be assigned. Repair considers the declared weights among its route queries and applies its existing assignment-preservation rules. Bounded search may retain an existing feasible route or accept another feasible route to improve the civilization objective. Route weights express a preference and do not create a hard constraint. Older checkpoint mission rows omit the optional weights field and remain readable.
+
+The [Linux preflight supervisor](ChronosNexus/kaggle/compliance_preflight.py) sets a separate process wall deadline for each case. Timing starts before process launch and ends after exit. It also polls resident memory on Linux and terminates the process if a sample crosses the memory threshold. These guards are independent of the engine's earlier planning cutoff and finalization reserve. The memory guard is sampled, so a brief spike between observations may escape it. Process termination after a deadline is subject to host scheduling latency. Any interruption is reported with its exit status and the checkpoint already published by the engine can be inspected. The preflight measures whether these cases return a validated plan and realized simulation within their limits. It does not establish that every scenario will return a nonempty plan or complete final simulation.
+
+### Additional complexity details
+
+Let I be the number of forecast-relevant inventory entries, A the number of accounts, Q the maximum event queue length, and K the number of executed event and booking actions. Inventory construction can sort I entries in O(I log(2 + I)) time and store them in O(A + I) space. A single account balance replay scans its sorted entries. If a call proposes H departure windows, charge all H reservation checks against the affected timelines. Empty timelines make a single-account feasibility check constant time. No independence assumption justifies treating H or the timeline length as constant for every scenario.
+
+An event run has O(K log(2 + Q)) queue work, plus setup, final account aggregation, and every invoked forecast, graph update and repair. Ordinary actions have constant expected identity-lookup overhead. The first graph mutation copies O(V + E) graph data. Repair work includes scanning affected booking dependencies, constructing retained timelines, and evaluating the tested spacecraft, departure windows and route queries. A run without disruptive events avoids this repair term. Simulator workspace is linear in the live graph, timelines, active bookings and queued actions, plus routing and recovery scratch space. Logged repair and forecast rows add storage proportional to the number of records produced.
+
+For bounded constrained routing, let X be the number of inspected arcs, L the active-label cap per vertex and Z the maximum number of queued labels. A probe costs O(X(L + log(2 + Z))) time plus reconstruction of returned paths, and O(X + Z) auxiliary label and queue space. The configured caps bound the probe and can exclude feasible routes. Reconstruction also uses ordinary shortest-path fallbacks and indexed scans. Its trial budget bounds completed trial starts, while setup, filtered targets and carrier scans remain separate costs. Include these costs even when a trial emits no candidate.
+
+The route-aware allocation pass builds one reversed graph in O(V + E) time and space. Ordering A requests costs O(A log(2 + A)). With P accepted transfer proposals, the greedy pass performs at most P successful searches and at most one unsuccessful search per receiving request. Each weighted search costs at most the Dijkstra bound above. In the integrated allocator, donor screening, inventory windows and recovery are charged separately. A candidate that survives screening pays for every route search and reservation check it triggers. If the supply shortlist is empty, no route or reservation check is needed for that account.
+
+For coordinated trials that rebuild C chains of at most B affected bookings in total, an exhaustive order-only backtrack has at most C choices at each step and total order prefixes O((C+1)^B). This is a conservative combinatorial bound before considering route and departure alternatives. If a represented booking has at most R route alternatives and H departure windows in a trial, O((1+CRH)^B) bounds the number of prefixes in that restricted tree. A prefix is charged its route construction, reservation, and ship-state work. A depth-first exploration stores O(B) frames plus the sum of live per-frame snapshots and route/slot lists. The implementation also applies explicit trial, arc, and scheduling bounds. Therefore the unbounded combinatorial expression is a ceiling for the represented tree, not a claim about how many trials are executed or the size of the complete feasible set.
+
+Restricted exact recombination with compatible itinerary menus of sizes c₁ through cₛ explores at most their product in complete combinations, plus prefix feasibility work. Interrupted enumeration cannot certify optimality. A completed enumeration can certify an optimum only for its stated menu and evaluation. Storage includes the menus, traversal stack, incumbent and replay workspace. The empirical benchmarks characterize measured throughput and memory on specific inputs. The analysis does not assume a probability distribution for graph topology, demand, disruptions, or feasible assignments.
 
 [End-to-end measurements and reproduction](ChronosNexus/benchmark-results/README.md#submission-verification) · [Objective formulas and proxies](ChronosNexus/OBJECTIVE.md) · [Eight-hour run and recovery](ChronosNexus/ANYTIME.md#submission-runner)

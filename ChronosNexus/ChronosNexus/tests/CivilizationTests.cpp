@@ -1,12 +1,46 @@
 #include "TestSupport.h"
 #include "../algorithms/CivilizationPlanner.h"
 #include "../benchmarks/DatasetGenerator.h"
+#include "../third_party/nlohmann/json.hpp"
 #include <algorithm>
 #include <cmath>
 #include <iostream>
 
 namespace regression {
 void testCivilization() {
+    {
+        Mission served;
+        served.id = 1;
+        served.priority = 1;
+        served.cargoAmount = 10;
+        served.deadline = 5;
+        Mission failed = served;
+        failed.id = 2;
+        failed.importance = 2;
+        Mission future = failed;
+        future.id = 3;
+        future.deadline = 20;
+        const std::vector<ResourceDemand> inventory{{1, 0, 0, 1, ResourceType::Food, 0, 10}};
+        const std::unordered_map<int, int> people{{1, 100}};
+        const auto base = CivilizationObjective(inventory, {served, failed, future}, {}, {1}, 10, 0,
+            CivilizationObjective::parseWeights("balanced")).expanded("balanced", inventory, {}, people, 10);
+        SimulationResult actual;
+        actual.resourceOutcomes[1][ResourceType::Food] = {0, 25, 100};
+        actual.resourceOutcomes[1][ResourceType::Water] = {0, 10, 100};
+        actual.resourceOutcomes[1][ResourceType::Energy] = {0, 4, 20};
+        actual.deliveries[1] = {10, 4, {}};
+        actual.missionStatuses[2] = MissionStatus::Failed;
+        const auto report = nlohmann::json::parse(base.realizedReport(actual, {}, people, 10));
+        require(report.at("due_external_missions") == 2 &&
+            report.at("weighted_failure_rate") == .75 &&
+            report.at("importance_weighted_timely_service") == .25,
+            "Supplement must weight success and failure on the same due external cohort.");
+        require(report.at("modeled_population_survival_rate") == .75 &&
+            report.at("observed_population_survival_rate").is_null() &&
+            report.at("energy_resource_consumed") == 16 &&
+            report.at("operational_energy_consumed").is_null(),
+            "Supplement must retain physical resource units and distinguish modeled and unavailable outcomes.");
+    }
     {
         const CivilizationObjective base({}, {}, {}, {}, 30, 0,
             CivilizationObjective::parseWeights("balanced"));

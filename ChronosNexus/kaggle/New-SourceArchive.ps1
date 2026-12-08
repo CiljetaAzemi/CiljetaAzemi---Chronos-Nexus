@@ -10,7 +10,8 @@ $tracked = @(git -C $project ls-files -- ChronosNexus)
 if ($LASTEXITCODE -or !$tracked) { throw 'Could not list project sources.' }
 $files = @($tracked | Where-Object { $_ -match '\.(cpp|h|hpp)$|(^|/)(LICENSE|COPYING)([._-].*)?$' })
 $files += 'ChronosNexus/CMakeLists.txt', 'kaggle/run.py', 'kaggle/fixed_work.py'
-$files += 'ChronosNexus/examples/scenario.json'
+$files += 'kaggle/compliance_preflight.py', 'kaggle/test_compliance_preflight.py'
+$files += 'ChronosNexus/examples/scenario.json', 'ChronosNexus/examples/replanning.json', 'ChronosNexus/examples/shortage.json'
 $archive = [IO.Compression.ZipFile]::Open($output, [IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach ($file in $files) {

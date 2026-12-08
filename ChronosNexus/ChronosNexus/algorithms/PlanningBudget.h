@@ -18,6 +18,76 @@ struct BudgetLimits {
 class PlanningBudget {
 public:
     struct Interrupted {};
+    struct SearchWork {
+        unsigned long long states = 0, edges = 0;
+        unsigned long long constrainedStates = 0, constrainedEdges = 0, constrainedPruned = 0;
+        unsigned long long planStatesStarted = 0, planStatesCompleted = 0;
+        unsigned long long constructionStates = 0, assignmentStates = 0;
+        unsigned long long repairStates = 0, reconstructionStates = 0;
+        unsigned long long allocationStates = 0, partialPlanStates = 0;
+    };
+    enum class StateVisit { PlanStart, PlanComplete, Construction, Assignment, Repair, Reconstruction,
+        Allocation, PartialPlan };
+    static void countState(StateVisit visit, unsigned long long count = 1) {
+        const auto increment = [&](SearchWork& work) {
+            switch (visit) {
+            case StateVisit::PlanStart: work.planStatesStarted += count; break;
+            case StateVisit::PlanComplete: work.planStatesCompleted += count; break;
+            case StateVisit::Construction: work.constructionStates += count; break;
+            case StateVisit::Assignment: work.assignmentStates += count; break;
+            case StateVisit::Repair: work.repairStates += count; break;
+            case StateVisit::Reconstruction: work.reconstructionStates += count; break;
+            case StateVisit::Allocation: work.allocationStates += count; break;
+            case StateVisit::PartialPlan: work.partialPlanStates += count; break;
+            }
+        };
+        if (current)
+            increment(current->searchWork);
+        if (measuredWork)
+            increment(*measuredWork);
+    }
+    template<class Replay>
+    static auto evaluatePlan(Replay&& replay) {
+        countState(StateVisit::PlanStart);
+        auto result = replay();
+        countState(StateVisit::PlanComplete);
+        return result;
+    }
+    struct ConstructionVisits {
+        unsigned long long visited = 0;
+        ~ConstructionVisits() { countState(StateVisit::Construction, visited); }
+    };
+    class RoutingMeasurement {
+    public:
+        RoutingMeasurement() : previous(measuredWork) { measuredWork = &work; }
+        ~RoutingMeasurement() { measuredWork = previous; }
+        RoutingMeasurement(const RoutingMeasurement&) = delete;
+        RoutingMeasurement& operator=(const RoutingMeasurement&) = delete;
+        SearchWork work;
+    private:
+        SearchWork* previous;
+    };
+    struct RouteWork {
+        explicit RouteWork(bool constrained = false) : constrained(constrained) {}
+        ~RouteWork() {
+            const auto accumulate = [&](SearchWork& work) {
+                work.states += states;
+                work.edges += edges;
+                if (constrained) {
+                    work.constrainedStates += states;
+                    work.constrainedEdges += edges;
+                    work.constrainedPruned += pruned;
+                }
+            };
+            if (current)
+                accumulate(current->searchWork);
+            if (measuredWork)
+                accumulate(*measuredWork);
+        }
+        bool constrained;
+        unsigned long long states = 0, edges = 0, pruned = 0;
+    };
+    const SearchWork& routingWork() const { return searchWork; }
     class PhaseLimit {
     public:
         PhaseLimit(PlanningBudget& clock, double at) : clock(clock), previous(clock.phaseDeadline) {
@@ -56,6 +126,7 @@ public:
     const char* exhaustedAt() const { return exhaustedStage; }
 
 private:
+    static inline thread_local SearchWork* measuredWork = nullptr;
     void check();
     static inline thread_local PlanningBudget* current = nullptr;
     static inline volatile std::sig_atomic_t consoleStop = 0;
@@ -69,5 +140,6 @@ private:
     const char* exhaustedReason = "";
     const char* exhaustedStage = "";
     bool finalizing = false;
+    SearchWork searchWork;
     std::atomic<bool> stopRequested{false};
 };

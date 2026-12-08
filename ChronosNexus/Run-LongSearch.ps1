@@ -10,6 +10,8 @@ param(
     [switch]$ProtectedWelfare,
     [switch]$Progressive,
     [switch]$ReconstructChains,
+    [switch]$ExpandedCoordination,
+    [switch]$ScalableCoordination,
     [ValidateRange(1,1048576)][int]$MemoryMiB = 1024,
     [ValidateRange(5,4294967)][int]$Seconds,
     [switch]$Resume
@@ -57,6 +59,16 @@ if ($ReconstructChains) {
     if ($Strategy -in 'baseline','exact-hybrid') { throw 'Chain reconstruction requires a non-exact search strategy.' }
     $configuration.reconstruct_chains = $true
     $common += '--reconstruct-chains'
+}
+if ($ExpandedCoordination) {
+    if ($Strategy -ne 'coordinated' -or !$ReconstructChains) { throw 'Expanded coordination requires coordinated search and chain reconstruction.' }
+    $configuration.expanded_coordination = $true
+    $common += '--expanded-coordination'
+}
+if ($ScalableCoordination) {
+    if ($Strategy -in 'baseline','exact-hybrid') { throw 'Scalable coordination requires long search.' }
+    $configuration.scalable_coordination = $true
+    $common += '--scalable-coordination'
 }
 $identity = $configuration | ConvertTo-Json -Compress
 if ($Resume) {
